@@ -2,62 +2,141 @@
  <img src="assets/image.png" alt="Argus logo" width="180">
 </p>
 
+<p align="center">
+  <img src="assets/logo.png" alt="Argus logo" width="180">
+</p>
+
 # Argus — Local Offline System Copilot
 
-Diagnostic copilot that runs 100% locally: it reads CPU/RAM/process/network
-connection data from your computer and uses a local LLM (through Ollama) to
-explain what it sees in a style suited to you (cybersecurity / programmer /
-student / nontechnical).
+A privacy-first, fully offline AI copilot that watches your CPU, RAM, disk, running
+processes, and network connections, and explains what it sees in plain language —
+adapted to who you are (student, programmer, cybersecurity specialist, or someone
+with no technical background). Everything runs on your own machine via a local
+LLM (Ollama). No data ever leaves your computer.
 
-No data leaves your computer. The model runs on your own machine.
+## Features
 
-## 1. Install Ollama
-Download it from https://ollama.com and install it (Windows/Mac/Linux).
+- **Conversational chat mode** (`chat.py`) — talk to it naturally in the terminal;
+  it infers your technical level from the conversation and adapts explanations
+  automatically, without asking you to pick a fixed profile
+- **Multi-language support** — pick the reply language at startup (default:
+  English), or switch anytime mid-conversation with `/lang <language>`
+- **Persistent memory** — teach it preferences or corrections with `/remember`,
+  list them with `/memory`, remove one with `/forget <n>`; these carry over
+  between sessions, without any real model fine-tuning
+- **Grounded diagnostics** — a rule-based analyzer (`analyzer.py`) flags real
+  issues (high CPU, high RAM, high disk usage, external network connections)
+  *before* the LLM ever sees the data, so explanations stay specific and don't
+  hallucinate vague warnings
+- **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
+  with a fixed explanation style (`--persona cybersecurity/programmer/student/
+  nontechnical`)
+- **Security & maintenance audits** (`security_audit.py`) — outdated software
+  (via winget), Wi-Fi security, camera/microphone app permissions, startup
+  programs, Windows Defender/Firewall status, and large files eating disk space
+- **Built-in local network scanner** (`network_scanner.py`) — a lightweight
+  multi-threaded TCP port scanner, restricted to localhost/private network
+  addresses only, for safety
+- **Background monitoring** (`background_monitor.py`) — runs silently and sends
+  a Windows toast notification only when something is actually worth noticing,
+  avoiding repeat alerts for the same issue
+- **PDF export** (`/export` or `/pdf`) — save the current diagnostic (system
+  overview, flagged issues, and the copilot's explanation) as a shareable PDF
+- **Local multi-machine dashboard** (`dashboard_server.py` /
+  `dashboard_client.py`) — a small local web dashboard that aggregates reports
+  from multiple machines on your local network, with color-coded status
+- **Guarded file/app actions** (`file_actions.py`) — `/delete`, `/move`, and
+  `/install` always show a preview and require a separate `/confirm` step,
+  restricted to your Desktop, Downloads, and Temp folders, and logged locally
+  with `/log`. The AI model never executes an action on its own.
 
-Then download a model (recommended for regular laptops without a powerful GPU):
-```bash
-ollama pull llama3.2
-```
-(the model is about 2 GB and is fast enough on a CPU for this project)
+## Requirements
 
-## 2. Install the Python dependencies
-```bash
+- Python 3.10+
+- [Ollama](https://ollama.com/download) installed and running locally
+- A pulled model, for example:
+
+ollama pull qwen2.5:7b
+
+  (a smaller/faster option is `llama3.2`, about 2 GB, good enough for basic use
+  on a CPU-only machine)
+
+## Installation
+
 pip install -r requirements.txt
-```
 
-## 3. Run the copilot
-```bash
-python main.py --persona student
-```
 
-Options:
-- `--persona` → `cybersecurity`, `programmer`, `student`, or `nontechnical`
-- `--model` → any model you downloaded in Ollama (default: `llama3.2`)
-- `--save-report` → saves the raw JSON report locally, useful for debugging
+## Usage
 
-Exemplu:
-```bash
-python main.py --persona cybersecurity --model llama3.2
-```
+**Conversational mode (recommended):**
+
+python chat.py
+
+You'll be asked to pick a reply language, then you can just talk to it
+normally. Some useful commands:
+
+| Command | What it does |
+|---|---|
+| `/lang <language>` | switch reply language |
+| `/remember <text>` | teach it a preference |
+| `/memory` | list saved preferences |
+| `/forget <n>` | remove a saved preference |
+| `/export` or `/pdf` | save current diagnostic as a PDF |
+| `/delete <path>` / `/move <src> \| <dst>` / `/install <package>` | guarded file/app actions (requires `/confirm`) |
+| `/log` | show recent file/app actions |
+| `exit` | quit |
+
+**One-shot report mode:**
+
+python main.py --persona student --model llama3.2
+
+
+**Background monitor (silent, notifies only when needed):**
+
+python background_monitor.py
+
+
+**Local multi-machine dashboard:**
+
+python dashboard_server.py
+
+Then point other machines' `background_monitor.py` at it via a
+`dashboard_config.json` file (see comments in `dashboard_client.py`).
 
 ## Project structure
-```
-collector.py       # Collects CPU, RAM, disk, process, and network connection data
-personas.py         # The 4 explanation styles
-ollama_client.py    # Sends the report to the local model and receives the diagnosis
-main.py              # Entry point (CLI)
-```
 
-## What's next (roadmap, not implemented yet)
-- [ ] NetScanner integration (port and service scanning on the local network) as a separate module
-- [ ] Continuous background operation with alerts when something new or suspicious appears
-- [ ] A simple graphical interface (instead of the command line)
-- [ ] Automatic persona detection (instead of a manual flag), based on how the user
-  asks questions
-- [ ] A local database of known signatures/CVEs for offline cross-referencing
+collector.py # gathers CPU/RAM/disk/process/network data
+analyzer.py # rule-based flagging (before the LLM sees anything)
+personas.py # explanation styles for one-shot mode
+memory.py # persistent user preferences
+ollama_client.py # talks to the local Ollama server
+chat.py # main conversational entry point
+main.py # one-shot report entry point
+security_audit.py # Windows-native security/maintenance checks
+network_scanner.py # built-in lightweight local port scanner
+background_monitor.py # silent background watchdog + notifications
+export_pdf.py # PDF report generation
+dashboard_server.py / dashboard_client.py # multi-machine local dashboard
+file_actions.py # guarded delete/move/install
 
-## Note about permissions
-On some systems (especially Windows/macOS), reading per-process network connections
-requires administrator privileges. If you see an "access denied" message, try running
-with `sudo` (Linux/Mac) or as an administrator (Windows), or ignore it for now: the
-rest of the report (CPU/RAM/processes) works without special privileges.
+
+## Legal & safety notes
+
+- The built-in network scanner only ever targets localhost or private network
+  addresses (your own devices) — scanning networks you don't own without
+  permission may be illegal in most jurisdictions.
+- File actions (`/delete`, `/move`) are restricted to Desktop, Downloads, and
+  Temp, and always require an explicit `/confirm` after a preview.
+- This is a personal diagnostic/advisory tool, not a replacement for real
+  antivirus/EDR software.
+
+## Roadmap
+
+- [ ] System tray icon with animated mascot states
+- [ ] First-run setup wizard
+- [ ] Standalone `.exe` packaging polish
+- [ ] Settings UI (instead of editing JSON/env vars directly)
+
+## License
+
+MIT
