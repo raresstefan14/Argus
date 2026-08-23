@@ -4,60 +4,60 @@
 
 # Argus — Local Offline System Copilot
 
-Copilot de diagnostic care rulează 100% local: citește CPU/RAM/procese/conexiuni de
-rețea de pe calculatorul tău și folosește un model LLM local (prin Ollama) ca să-ți
-explice ce vede — în stilul potrivit pentru tine (cybersecurity / programator /
-student / netehnic).
+Diagnostic copilot that runs 100% locally: it reads CPU/RAM/process/network
+connection data from your computer and uses a local LLM (through Ollama) to
+explain what it sees in a style suited to you (cybersecurity / programmer /
+student / nontechnical).
 
-Nicio dată nu iese pe internet. Modelul rulează pe propriul tău calculator.
+No data leaves your computer. The model runs on your own machine.
 
-## 1. Instalează Ollama
-Descarcă de pe https://ollama.com și instalează-l (Windows/Mac/Linux).
+## 1. Install Ollama
+Download it from https://ollama.com and install it (Windows/Mac/Linux).
 
-Apoi descarcă un model (recomandat pentru laptop-uri normale, fără GPU puternic):
+Then download a model (recommended for regular laptops without a powerful GPU):
 ```bash
 ollama pull llama3.2
 ```
-(modelul are ~2GB, e suficient de rapid pe CPU pentru acest proiect)
+(the model is about 2 GB and is fast enough on a CPU for this project)
 
-## 2. Instalează dependențele Python
+## 2. Install the Python dependencies
 ```bash
 pip install -r requirements.txt
 ```
 
-## 3. Rulează copilotul
+## 3. Run the copilot
 ```bash
 python main.py --persona student
 ```
 
-Opțiuni:
-- `--persona` → `cybersecurity`, `programmer`, `student`, sau `nontechnical`
-- `--model` → orice model ai descărcat în Ollama (implicit `llama3.2`)
-- `--save-report` → salvează raportul brut JSON local, util pentru debugging
+Options:
+- `--persona` → `cybersecurity`, `programmer`, `student`, or `nontechnical`
+- `--model` → any model you downloaded in Ollama (default: `llama3.2`)
+- `--save-report` → saves the raw JSON report locally, useful for debugging
 
 Exemplu:
 ```bash
 python main.py --persona cybersecurity --model llama3.2
 ```
 
-## Structura proiectului
+## Project structure
 ```
-collector.py       # Adună datele: CPU, RAM, disc, procese, conexiuni de rețea
-personas.py         # Cele 4 stiluri de explicație
-ollama_client.py    # Trimite raportul către modelul local și primește diagnosticul
-main.py              # Punctul de intrare (CLI)
+collector.py       # Collects CPU, RAM, disk, process, and network connection data
+personas.py         # The 4 explanation styles
+ollama_client.py    # Sends the report to the local model and receives the diagnosis
+main.py              # Entry point (CLI)
 ```
 
-## Ce urmează (roadmap, nu e implementat încă)
-- [ ] Integrare NetScanner (scanare porturi + servicii pe rețeaua locală) ca modul separat
-- [ ] Rulare continuă în fundal + alertare când apare ceva nou/suspect
-- [ ] Interfață grafică simplă (în loc de linia de comandă)
-- [ ] Detectare automată a persoanei (în loc de flag manual), pe baza modului în care
-      utilizatorul pune întrebări
-- [ ] Bază locală de semnături/CVE-uri cunoscute, pentru cross-reference offline
+## What's next (roadmap, not implemented yet)
+- [ ] NetScanner integration (port and service scanning on the local network) as a separate module
+- [ ] Continuous background operation with alerts when something new or suspicious appears
+- [ ] A simple graphical interface (instead of the command line)
+- [ ] Automatic persona detection (instead of a manual flag), based on how the user
+  asks questions
+- [ ] A local database of known signatures/CVEs for offline cross-referencing
 
-## Notă despre permisiuni
-Pe unele sisteme (mai ales Windows/macOS), citirea conexiunilor de rețea per-proces
-necesită drepturi de administrator. Dacă vezi un mesaj de "acces refuzat", încearcă
-să rulezi cu `sudo` (Linux/Mac) sau ca administrator (Windows) — sau ignoră deocamdată,
-restul raportului (CPU/RAM/procese) funcționează oricum fără drepturi speciale.
+## Note about permissions
+On some systems (especially Windows/macOS), reading per-process network connections
+requires administrator privileges. If you see an "access denied" message, try running
+with `sudo` (Linux/Mac) or as an administrator (Windows), or ignore it for now: the
+rest of the report (CPU/RAM/processes) works without special privileges.
