@@ -1,0 +1,2 @@
+Put the final logo image here as "logo.png" (or "logo.svg"), then update the
+README.md image path if the filename differs.
