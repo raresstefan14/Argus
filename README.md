@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.png" alt="Argus logo" width="180">
+ <img src="assets/image.png" alt="Argus logo" width="180">
 </p>
 
 # Argus — Local Offline System Copilot
