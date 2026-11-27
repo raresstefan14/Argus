@@ -14,17 +14,46 @@ OLLAMA_URL = "http://localhost:11434/api/generate"
 OLLAMA_CHAT_URL = "http://localhost:11434/api/chat"
 
 
-def chat_completion(model: str, messages: list, timeout: int = 120) -> str:
+class ToolsNotSupported(Exception):
+    """Modelul ales nu suportă tool calling (Ollama răspunde cu eroare la parametrul "tools")."""
+
+
+def chat_completion(model: str, messages: list, timeout: int = 120,
+                    tools: list = None, run_tool=None, max_tool_calls: int = 5) -> str:
     """Trimite un istoric de conversație (listă de {role, content}) către Ollama
-    și returnează răspunsul modelului. Folosit de modul conversațional (chat.py)."""
+    și returnează răspunsul modelului. Folosit de modul conversațional (chat.py).
+
+    Cu tools + run_tool: dacă modelul cere un tool, îl executăm cu run_tool(name)
+    (returnează textul rezultatului), trimitem rezultatul cu role "tool" și repetăm, maxim max_tool_calls apeluri.
+    Mesajele de tool sunt adăugate direct în messages. Ridică ToolsNotSupported
+    dacă modelul nu acceptă tools."""
+    tool_calls_done = 0
     try:
-        response = requests.post(
-            OLLAMA_CHAT_URL,
-            json={"model": model, "messages": messages, "stream": False},
-            timeout=timeout,
-        )
-        response.raise_for_status()
-        return response.json()["message"]["content"]
+        while True:
+            payload = {"model": model, "messages": messages, "stream": False}
+            # după limită, cerem răspunsul final fără tools
+            if tools and tool_calls_done < max_tool_calls:
+                payload["tools"] = tools
+            response = requests.post(OLLAMA_CHAT_URL, json=payload, timeout=timeout)
+            if "tools" in payload and response.status_code == 400 and "does not support tools" in response.text:
+                raise ToolsNotSupported(response.text)
+            response.raise_for_status()
+            message = response.json()["message"]
+            tool_calls = message.get("tool_calls") or []
+            if not tool_calls or "tools" not in payload:
+                return message.get("content", "")
+
+            messages.append(message)
+            for call in tool_calls:
+                name = call.get("function", {}).get("name", "")
+                if tool_calls_done < max_tool_calls:
+                    content = run_tool(name)
+                    tool_calls_done += 1
+                else:
+                    content = f"Error: tool call limit reached ({max_tool_calls} per message)."
+                messages.append({"role": "tool", "tool_name": name, "content": content})
+    except ToolsNotSupported:
+        raise
     except requests.exceptions.ConnectionError:
         return (
             "❌ Nu m-am putut conecta la Ollama pe http://localhost:11434.\n"
@@ -59,7 +88,9 @@ Reguli stricte de răspuns:
    inventa griji doar ca să pari util.
 4. Nu te contrazice: dacă spui că nivelul de risc e scăzut, restul răspunsului trebuie să fie
    consistent cu asta.
-5. Scrie corect gramatical.
+5. Tratează spațiul liber pe disc raportat ca o valoare verificată; nu cere utilizatorului să o
+    verifice din nou.
+6. Scrie corect gramatical.
 
 Structurează răspunsul așa:
 **Nivel de risc general**: Scăzut / Mediu / Ridicat

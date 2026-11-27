@@ -4,3 +4,6 @@ plyer>=2.1.0
 fpdf2>=2.7.0
 pywebview>=5.0
 flask>=3.0.0
+faster-whisper>=1.0.0
+sounddevice>=0.4.6
+pyttsx3>=2.90

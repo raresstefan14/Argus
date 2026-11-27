@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import json
+import re
 import time
 from pathlib import Path
 
@@ -25,8 +26,19 @@ SAFE_ROOTS = [
     os.environ.get("TEMP", os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")),
 ]
 
-# Always blocked, even if somehow nested under a safe root
-BLOCKED_KEYWORDS = ["system32", "windows", "program files", "programdata", "\\users\\public"]
+# Always blocked, even if somehow nested under a safe root.
+# Daca lipseste o variabila de mediu, se foloseste calea implicita Windows.
+BLOCKED_ROOTS = [
+    os.environ.get("SystemRoot") or r"C:\Windows",
+    os.environ.get("ProgramFiles") or r"C:\Program Files",
+    os.environ.get("ProgramFiles(x86)") or r"C:\Program Files (x86)",
+    os.environ.get("ProgramData") or r"C:\ProgramData",
+    r"C:\Users\Public",
+]
+
+
+# Winget ID: litere, cifre, punct, minus, underscore; nu poate incepe cu "-" (ar fi citit ca optiune)
+WINGET_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 class ActionNotAllowed(Exception):
@@ -45,8 +57,14 @@ def _is_within_safe_root(path: str) -> bool:
 
 
 def _is_blocked(path: str) -> bool:
-    lowered = str(Path(path).resolve()).lower()
-    return any(kw in lowered for kw in BLOCKED_KEYWORDS)
+    resolved = Path(path).resolve()
+    for root in BLOCKED_ROOTS:
+        try:
+            resolved.relative_to(Path(root).resolve())
+            return True
+        except ValueError:
+            continue
+    return False
 
 
 def _log_action(action: str, details: dict) -> None:
@@ -130,23 +148,36 @@ def execute_move(src: str, dest: str) -> dict:
 
 
 def preview_install(package_name: str) -> dict:
-    """Looks up a package via winget WITHOUT installing it."""
+    """Looks up a package via winget WITHOUT installing it (exact ID match, same as install)."""
+    if not WINGET_ID_PATTERN.match(package_name):
+        raise ActionNotAllowed(
+            f"'{package_name}' is not a valid winget ID (allowed: letters, digits, '.', '-', '_')."
+        )
     try:
         result = subprocess.run(
-            ["winget", "show", package_name],
+            ["winget", "show", "--id", package_name, "--exact"],
             capture_output=True, text=True, timeout=20,
         )
     except FileNotFoundError:
         raise ActionNotAllowed("winget is not available on this system.")
     if result.returncode != 0 or not result.stdout.strip():
         raise ActionNotAllowed(f"No package found matching '{package_name}'.")
-    return {"package": package_name, "info": result.stdout.strip()}
+    # shortcut: parseaza doar output-ul winget in engleza ("Found X [ID]", "Version: ..."), pe alta limba numele/versiunea raman None
+    found = re.search(r"Found (.+?) \[(.+?)\]", result.stdout)
+    version = re.search(r"^Version:\s*(.+?)\s*$", result.stdout, re.MULTILINE)
+    if found and found.group(2).lower() != package_name.lower():
+        raise ActionNotAllowed(f"winget returned a different package ({found.group(2)}) for '{package_name}'.")
+    return {
+        "package": package_name,
+        "name": found.group(1) if found else None,
+        "version": version.group(1) if version else None,
+    }
 
 
 def execute_install(package_name: str) -> dict:
     preview_install(package_name)  # re-validate it exists right before installing
     result = subprocess.run(
-        ["winget", "install", "--id", package_name, "--accept-package-agreements", "--accept-source-agreements"],
+        ["winget", "install", "--id", package_name, "--exact", "--accept-package-agreements", "--accept-source-agreements"],
         capture_output=True, text=True, timeout=300,
     )
     outcome = {"package": package_name, "success": result.returncode == 0, "output": result.stdout[-1000:]}

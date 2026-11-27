@@ -12,7 +12,7 @@ from app_api import app as flask_app
 
 
 def run_api():
-    flask_app.run(port=5100, use_reloader=False)
+    flask_app.run(host="127.0.0.1", port=5100, use_reloader=False, threaded=True)
 
 
 def main():

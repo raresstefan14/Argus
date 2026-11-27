@@ -3,9 +3,13 @@ collector.py — Adună un raport de diagnostic despre sistemul local.
 Nu trimite nimic pe internet — totul rămâne local.
 """
 
+import os
+import json
 import platform
 import socket
+import subprocess
 import time
+from functools import lru_cache
 import psutil
 
 
@@ -68,14 +72,61 @@ def get_network_connections():
     return conns
 
 
+def get_processor_model():
+    """Return the Windows processor name from its hardware registry entry when available."""
+    if platform.system() == "Windows":
+        try:
+            import winreg
+
+            key_path = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+                return winreg.QueryValueEx(key, "ProcessorNameString")[0].strip()
+        except OSError:
+            pass
+    return platform.processor() or None
+
+
+@lru_cache(maxsize=1)
+def get_graphics_adapters():
+    """Return Windows graphics adapter names, or None when the query is unavailable."""
+    if platform.system() != "Windows":
+        return None
+    command = (
+        "Get-CimInstance -ClassName Win32_VideoController | "
+        "Select-Object -ExpandProperty Name | ConvertTo-Json -Compress"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=True,
+        )
+        names = json.loads(result.stdout)
+        if names is None:
+            return None
+        if isinstance(names, str):
+            names = [names]
+        return [name.strip() for name in names if isinstance(name, str) and name.strip()]
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError):
+        return None
+
+
 def build_report():
     """Construiește raportul complet de diagnostic, ca dict (JSON-serializable)."""
+    system_drive = os.environ.get("SystemDrive")
+    disk_path = os.path.join(system_drive, os.sep) if system_drive else os.path.abspath(os.sep)
+    disk_usage = psutil.disk_usage(disk_path)
     report = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
         "system": {
             "os": platform.system(),
             "os_version": platform.version(),
+            "architecture": platform.machine(),
             "hostname": socket.gethostname(),
+            "processor_model": get_processor_model(),
+            "graphics_adapters": get_graphics_adapters(),
             "cpu_cores_logical": psutil.cpu_count(logical=True),
             "cpu_cores_physical": psutil.cpu_count(logical=False),
         },
@@ -88,8 +139,9 @@ def build_report():
             "available_gb": round(psutil.virtual_memory().available / (1024 ** 3), 2),
         },
         "disk": {
-            "total_gb": round(psutil.disk_usage('/').total / (1024 ** 3), 2),
-            "used_percent": psutil.disk_usage('/').percent,
+            "total_gb": round(disk_usage.total / (1024 ** 3), 2),
+            "free_gb": round(disk_usage.free / (1024 ** 3), 2),
+            "used_percent": disk_usage.percent,
         },
         "top_processes": get_top_processes(),
         "network_connections": get_network_connections(),

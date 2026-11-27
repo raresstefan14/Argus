@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="argus-token" content="__ARGUS_TOKEN__">
 <title>Argus</title>
 <style>
   * { box-sizing: border-box; }
@@ -24,22 +25,48 @@
   #mascot {
     width: 96px;
     height: 96px;
-    border-radius: 12px;
-    background: #1a1d24;
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: box-shadow 0.3s;
   }
   #mascot img {
     width: 100%;
     height: 100%;
     object-fit: contain;
     image-rendering: pixelated;
+    transition: filter 0.3s;
   }
-  #mascot.ok { box-shadow: 0 0 16px #3ecf6a; }
-  #mascot.warning { box-shadow: 0 0 16px #e3b341; }
-  #mascot.alert { box-shadow: 0 0 16px #f0554d; }
+  #mascot.ok img { filter: drop-shadow(0 0 10px #3ecf6a); }
+  #mascot.warning img { filter: drop-shadow(0 0 10px #e3b341); }
+  #mascot.alert img { filter: drop-shadow(0 0 10px #f0554d); }
+  #dropzone-active {
+    position: fixed;
+    inset: 0;
+    background: rgba(62, 207, 106, 0.15);
+    border: 3px dashed #3ecf6a;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-size: 16px;
+    font-weight: 600;
+    color: #3ecf6a;
+    z-index: 999;
+    pointer-events: none;
+  }
+  #dropzone-active.show { display: flex; }
+
+  .process-chip {
+    display: inline-block;
+    background: #262b35;
+    border: 1px solid #3a4150;
+    border-radius: 6px;
+    padding: 4px 10px;
+    margin: 4px 4px 0 0;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.2s;
+  }
+  .process-chip:hover { background: #3a4150; }
   #title { font-size: 15px; font-weight: 600; }
   #subtitle { font-size: 12px; color: #9aa0aa; }
   #messages {
@@ -53,6 +80,7 @@
   .msg { max-width: 75%; padding: 10px 14px; border-radius: 12px; font-size: 14px; line-height: 1.4; white-space: pre-wrap; }
   .msg.user { align-self: flex-end; background: #2a2f3a; }
   .msg.assistant { align-self: flex-start; background: #1a1d24; border: 1px solid #262b35; }
+  .msg img.pasted-image { display: block; max-width: 100%; max-height: 220px; margin-top: 8px; border-radius: 8px; }
   #inputbar { display: flex; gap: 8px; padding: 16px; border-top: 1px solid #1f232b; }
   #inputbar input {
     flex: 1; background: #1a1d24; border: 1px solid #262b35; border-radius: 8px;
@@ -63,9 +91,35 @@
     color: #0f1115; font-weight: 600; cursor: pointer;
   }
   #inputbar button:disabled { opacity: 0.5; cursor: default; }
+  #mic-btn {
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #262b35;
+    border: 1px solid #3a4150;
+    border-radius: 6px;
+    color: #e6e6e6;
+    cursor: pointer;
+    font-size: 11px;
+  }
+  #mic-btn.recording {
+    background: #f0554d;
+    border-color: #f0554d;
+    animation: pulse 1s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.6; }
+  }
 </style>
 </head>
 <body>
+
+<div id="dropzone-active">Drop file to check it</div>
 
 <div id="header">
   <div id="mascot" class="ok">
@@ -80,17 +134,55 @@
 <div id="messages"></div>
 
 <div id="inputbar">
+  <button id="mic-btn" title="Speak (5 seconds)">🎤</button>
   <input id="input" type="text" placeholder="Ask me anything about your computer..." />
   <button id="send">Send</button>
 </div>
 
 <script>
 const API = "";
+const ARGUS_TOKEN = document.querySelector('meta[name="argus-token"]').content;
+
+// Toate cererile catre API trimit tokenul primit de la server
+function apiFetch(url, options = {}) {
+  options.headers = { ...options.headers, "X-Argus-Token": ARGUS_TOKEN };
+  return fetch(url, options);
+}
 const messagesEl = document.getElementById("messages");
 const inputEl = document.getElementById("input");
 const sendBtn = document.getElementById("send");
 const mascotEl = document.getElementById("mascot");
 const mascotImg = document.getElementById("mascot-img");
+const micBtn = document.getElementById("mic-btn");
+
+let isRecording = false;
+
+micBtn.addEventListener("click", async () => {
+  if (!isRecording) {
+    isRecording = true;
+    micBtn.classList.add("recording");
+    try {
+      await apiFetch("/api/voice/start", { method: "POST" });
+    } catch (e) {
+      addMessage("assistant", "Error: could not start the microphone.");
+      isRecording = false;
+      micBtn.classList.remove("recording");
+    }
+  } else {
+    isRecording = false;
+    micBtn.classList.remove("recording");
+    try {
+      const res = await apiFetch("/api/voice/stop", { method: "POST" });
+      const data = await res.json();
+      if (data.text) {
+        inputEl.value = data.text;
+        sendMessage();
+      }
+    } catch (e) {
+      addMessage("assistant", "Error: could not stop the microphone.");
+    }
+  }
+});
 
 const MASCOT_IMAGES = {
   ok: "/assets/mascot-idle.png",
@@ -98,6 +190,250 @@ const MASCOT_IMAGES = {
   alert: "/assets/mascot-alert.png",
   thinking: "/assets/mascot-thinking.png",
 };
+
+const FILE_SIGNATURES = [
+  { hex: "4d5a", type: "Windows executable (.exe/.dll)" },
+  { hex: "255044462d", type: "PDF document" },
+  { hex: "89504e47", type: "PNG image" },
+  { hex: "ffd8ff", type: "JPEG image" },
+  { hex: "504b0304", type: "ZIP archive (or .docx/.xlsx/.pptx)" },
+  { hex: "474946", type: "GIF image" },
+  { hex: "7f454c46", type: "Linux executable (ELF)" },
+];
+
+const LANGUAGE_LABELS = {
+  // Programming languages
+  java: "Java source file", py: "Python source file", js: "JavaScript source file",
+  jsx: "React JSX file", ts: "TypeScript source file", tsx: "React TSX file",
+  c: "C source file", cpp: "C++ source file", cc: "C++ source file",
+  h: "C/C++ header file", hpp: "C++ header file",
+  cs: "C# source file", vb: "Visual Basic source file",
+  go: "Go source file", rs: "Rust source file", rb: "Ruby source file",
+  php: "PHP source file", swift: "Swift source file", kt: "Kotlin source file",
+  scala: "Scala source file", dart: "Dart source file", lua: "Lua source file",
+  pl: "Perl source file", r: "R source file", m: "Objective-C/MATLAB source file",
+  asm: "Assembly source file", groovy: "Groovy source file",
+  vue: "Vue component file",
+
+  // Scripting / shell
+  sh: "Shell script", bash: "Shell script", bat: "Windows batch script",
+  ps1: "PowerShell script",
+
+  // Data / config formats
+  json: "JSON file", xml: "XML file", yml: "YAML file", yaml: "YAML file",
+  toml: "TOML config file", ini: "INI config file", cfg: "Config file",
+  conf: "Config file", env: "Environment variables file",
+  properties: "Java properties file", csv: "CSV file", tsv: "TSV file",
+
+  // Web
+  html: "HTML file", htm: "HTML file", css: "CSS file", scss: "SASS/SCSS file",
+  less: "LESS stylesheet file",
+
+  // Docs / markup
+  md: "Markdown file", rst: "reStructuredText file", tex: "LaTeX file",
+  txt: "Text file", log: "Log file",
+
+  // Build / project files
+  gradle: "Gradle build file", makefile: "Makefile", dockerfile: "Dockerfile",
+  sql: "SQL script",
+};
+
+const EXT_TYPE_MAP = {
+  exe: "Windows executable", dll: "Windows executable",
+  pdf: "PDF document", png: "PNG image", jpg: "JPEG image",
+  jpeg: "JPEG image", zip: "ZIP archive (or .docx/.xlsx/.pptx)",
+  docx: "ZIP archive (or .docx/.xlsx/.pptx)",
+  xlsx: "ZIP archive (or .docx/.xlsx/.pptx)",
+  gif: "GIF image",
+  java: "Plain text file", py: "Plain text file", txt: "Plain text file",
+  md: "Plain text file", json: "Plain text file", xml: "Plain text file",
+  c: "Plain text file", cpp: "Plain text file", h: "Plain text file",
+  hpp: "Plain text file", csv: "Plain text file", yml: "Plain text file",
+  yaml: "Plain text file", ini: "Plain text file", cfg: "Plain text file",
+  log: "Plain text file", js: "Plain text file", css: "Plain text file",
+  html: "Plain text file", cs: "Plain text file", ts: "Plain text file",
+};
+
+function bytesToHex(buffer) {
+  return Array.from(new Uint8Array(buffer))
+    .map(b => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function detectFileType(hexHeader, rawBytes) {
+  for (const sig of FILE_SIGNATURES) {
+    if (hexHeader.startsWith(sig.hex)) return sig.type;
+  }
+  if (rawBytes && isPlainText(rawBytes)) {
+    return "Plain text file (source code, config, or text document)";
+  }
+  return "unknown/unrecognized binary format";
+}
+
+function isPlainText(bytes) {
+  for (const b of bytes) {
+    if (b === 9 || b === 10 || b === 13) continue;   // tab, LF, CR
+    if (b >= 32 && b <= 126) continue;                // printable ASCII
+    return false;
+  }
+  return true;
+}
+
+async function handleDroppedFile(file, source = "Dropped") {
+  const buffer = await file.slice(0, 16).arrayBuffer();
+  const hexHeader = bytesToHex(buffer);
+  const detectedType = detectFileType(hexHeader, new Uint8Array(buffer));
+  const claimedExt = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "(none)";
+
+  const expectedType = EXT_TYPE_MAP[claimedExt];
+  const mismatch = expectedType ? !detectedType.includes(expectedType.split(" ")[0]) : false;
+
+  if (file.type.startsWith("image/")) {
+    const div = document.createElement("div");
+    div.className = "msg user";
+    div.textContent = `[${source} image: ${file.name}]`;
+    const preview = document.createElement("img");
+    preview.className = "pasted-image";
+    preview.src = URL.createObjectURL(file);
+    preview.alt = "Image preview";
+    preview.onload = () => URL.revokeObjectURL(preview.src);
+    div.appendChild(preview);
+    messagesEl.appendChild(div);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  } else {
+    addMessage("user", `[${source} file: ${file.name}]`);
+  }
+  mascotImg.src = MASCOT_IMAGES.thinking;
+
+  try {
+    const res = await apiFetch("/api/check-file", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        claimed_ext: claimedExt,
+        detected_type: detectedType,
+        mismatch: mismatch,
+      }),
+    });
+    const data = await res.json();
+    addMessage("assistant", data.reply);
+  } catch (e) {
+    addMessage("assistant", "Error: could not reach the local copilot API.");
+  }
+  refreshMood();
+}
+
+function readEntryAsFile(entry) {
+  return new Promise((resolve, reject) => entry.file(resolve, reject));
+}
+
+function readDirEntries(dirReader) {
+  return new Promise((resolve, reject) => dirReader.readEntries(resolve, reject));
+}
+
+async function collectFilesFromEntry(entry, path, results, maxFiles) {
+  if (results.length >= maxFiles) return;
+  if (entry.isFile) {
+    try {
+      const file = await readEntryAsFile(entry);
+      results.push({ file, path: path + entry.name });
+    } catch (e) {
+      // skip unreadable file
+    }
+  } else if (entry.isDirectory) {
+    const reader = entry.createReader();
+    let entries;
+    do {
+      entries = await readDirEntries(reader);
+      for (const child of entries) {
+        if (results.length >= maxFiles) break;
+        await collectFilesFromEntry(child, path + entry.name + "/", results, maxFiles);
+      }
+    } while (entries.length > 0 && results.length < maxFiles);
+  }
+}
+
+async function handleDroppedFolder(dirEntry) {
+  addMessage("user", `[Dropped folder: ${dirEntry.name}]`);
+  mascotImg.src = MASCOT_IMAGES.thinking;
+
+  const MAX_FILES = 200;
+  const collected = [];
+  await collectFilesFromEntry(dirEntry, "", collected, MAX_FILES);
+
+  const typeCounts = {};
+  const mismatches = [];
+
+  for (const { file, path } of collected) {
+    const buffer = await file.slice(0, 16).arrayBuffer();
+    const hexHeader = bytesToHex(buffer);
+    const detectedType = detectFileType(hexHeader, new Uint8Array(buffer));
+    const claimedExt = file.name.includes(".") ? file.name.split(".").pop().toLowerCase() : "(none)";
+
+    typeCounts[detectedType] = (typeCounts[detectedType] || 0) + 1;
+
+    const expectedType = EXT_TYPE_MAP[claimedExt];
+    const mismatch = expectedType ? !detectedType.includes(expectedType.split(" ")[0]) : false;
+    if (mismatch) {
+      mismatches.push({ path, claimed_ext: claimedExt, detected_type: detectedType });
+    }
+  }
+
+  try {
+    const res = await apiFetch("/api/check-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        folder_name: dirEntry.name,
+        file_count: collected.length,
+        truncated: collected.length >= MAX_FILES,
+        type_breakdown: typeCounts,
+        mismatches: mismatches.slice(0, 20),
+      }),
+    });
+    const data = await res.json();
+    addMessage("assistant", data.reply);
+  } catch (e) {
+    addMessage("assistant", "Error: could not reach the local copilot API.");
+  }
+  refreshMood();
+}
+
+const dropzoneEl = document.getElementById("dropzone-active");
+
+document.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  dropzoneEl.classList.add("show");
+});
+document.addEventListener("dragleave", (e) => {
+  if (e.target === document.documentElement) dropzoneEl.classList.remove("show");
+});
+document.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  dropzoneEl.classList.remove("show");
+  const items = e.dataTransfer.items;
+  if (!items || items.length === 0) return;
+
+  const entry = items[0].webkitGetAsEntry ? items[0].webkitGetAsEntry() : null;
+  if (entry && entry.isDirectory) {
+    await handleDroppedFolder(entry);
+  } else if (e.dataTransfer.files.length > 0) {
+    handleDroppedFile(e.dataTransfer.files[0]);
+  }
+});
+
+document.addEventListener("paste", (e) => {
+  const items = Array.from(e.clipboardData?.items || []);
+  const imageItem = items.find(item => item.type.startsWith("image/"));
+  const image = imageItem?.getAsFile();
+  if (!image) return;
+
+  e.preventDefault();
+  const extension = image.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+  const namedImage = new File([image], `pasted-image.${extension}`, { type: image.type });
+  handleDroppedFile(namedImage, "Pasted");
+});
 
 function addMessage(role, text) {
   const div = document.createElement("div");
@@ -109,13 +445,46 @@ function addMessage(role, text) {
 
 async function refreshMood() {
   try {
-    const res = await fetch(API + "/api/status");
+    const res = await apiFetch(API + "/api/status");
     const data = await res.json();
     mascotEl.className = data.mood;
+    renderProcessChips(data.flags);
     mascotImg.src = MASCOT_IMAGES[data.mood] || MASCOT_IMAGES.ok;
   } catch (e) {
     // API not ready yet, ignore
   }
+}
+
+function renderProcessChips(flags) {
+  const existing = document.getElementById("process-chips");
+  if (existing) existing.remove();
+
+  const highCpu = flags.high_cpu_processes || [];
+  if (highCpu.length === 0) return;
+
+  const container = document.createElement("div");
+  container.id = "process-chips";
+  container.style.padding = "0 16px 12px 16px";
+
+  const label = document.createElement("div");
+  label.style.fontSize = "11px";
+  label.style.color = "#9aa0aa";
+  label.style.marginBottom = "4px";
+  label.textContent = "Tap a process to ask about it:";
+  container.appendChild(label);
+
+  highCpu.forEach(p => {
+    const chip = document.createElement("span");
+    chip.className = "process-chip";
+    chip.textContent = `${p.name} (${p.cpu_percent}%)`;
+    chip.addEventListener("click", () => {
+      inputEl.value = `Explain the process ${p.name} (PID ${p.pid})`;
+      sendMessage();
+    });
+    container.appendChild(chip);
+  });
+
+  messagesEl.parentElement.insertBefore(container, messagesEl.nextSibling);
 }
 
 async function sendMessage() {
@@ -127,7 +496,7 @@ async function sendMessage() {
   mascotImg.src = MASCOT_IMAGES.thinking;
 
   try {
-    const res = await fetch(API + "/api/chat", {
+    const res = await apiFetch(API + "/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: text }),

@@ -4,79 +4,139 @@ app_api.py — Local Flask API that exposes the copilot's existing functionality
 This does NOT duplicate logic — it reuses the existing modules directly.
 """
 
-import json
 import os
-from flask import Flask, request, jsonify, send_from_directory
+import secrets
+import threading
+from flask import Flask, request, jsonify, abort
 
 from collector import build_report
 from analyzer import build_flags
 from ollama_client import chat_completion
-from memory import load_memory, add_note, format_memory_for_prompt
+from memory import add_note
+from copilot_core import build_system_prompt, answer_message
+from file_actions import (
+    ActionNotAllowed, preview_delete, execute_delete,
+    preview_move, execute_move, preview_install, execute_install,
+    get_recent_actions,
+)
+from voice import start_recording, stop_recording_and_transcribe, speak_text
 
 app = Flask(__name__, static_folder="assets", static_url_path="/assets")
 
-BASE_SYSTEM_PROMPT_CORE = (
-    "You are a local computer diagnostic copilot, speaking naturally with the user, "
-    "like a skilled colleague, not an automated report.\n\n"
-    "You don't have a fixed user profile - figure out from the conversation who the "
-    "person is (e.g. student, programmer, cybersecurity specialist, or someone with no "
-    "technical background) and AUTOMATICALLY adjust the technical depth of your "
-    "explanations as you learn more, without explicitly asking unless it's really needed.\n\n"
-    "When you receive a block labeled '[SYSTEM DATA]', discuss ONLY what appears there - "
-    "do not invent processes, connections, or risks that aren't in the data. Name exact "
-    "process names, PIDs, or IP addresses from the data, never generically. If the data "
-    "shows nothing unusual, say so clearly, don't invent worries."
-)
-
-TRIGGER_KEYWORDS = [
-    "cpu", "ram", "memory", "process", "network", "connection",
-    "check", "scan", "diagnostic", "system", "computer",
-    "slow", "virus", "trojan", "malware",
-]
+# Token generat la pornire; doar pagina servita de "/" il primeste
+API_TOKEN = secrets.token_urlsafe(32)
+ALLOWED_HOSTS = ("127.0.0.1:5100", "localhost:5100")
+ALLOWED_ORIGINS = tuple("http://" + h for h in ALLOWED_HOSTS)
+MAX_CHAT_CHARS = 4000
+MAX_NOTE_CHARS = 500
 
 # In-memory conversation history for this running session
 conversation_history = []
+pending_action = {"type": None, "data": None}
 
 
-def needs_system_data(message: str) -> bool:
-    msg = message.lower()
-    return any(kw in msg for kw in TRIGGER_KEYWORDS)
-
-
-def build_system_prompt():
-    memory_notes = load_memory()
-    return BASE_SYSTEM_PROMPT_CORE + format_memory_for_prompt(memory_notes)
+@app.before_request
+def check_request_source():
+    # Host blocheaza DNS rebinding (altfel o pagina straina ar putea citi tokenul din "/")
+    if request.host not in ALLOWED_HOSTS:
+        abort(403)
+    origin = request.headers.get("Origin")
+    if origin is not None and origin not in ALLOWED_ORIGINS:
+        abort(403)
+    if request.path.startswith("/api/"):
+        if not secrets.compare_digest(request.headers.get("X-Argus-Token", ""), API_TOKEN):
+            abort(403)
 
 
 @app.route("/")
 def index():
-    return send_from_directory(os.path.dirname(os.path.abspath(__file__)), "app.html")
+    html_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app.html")
+    with open(html_path, "r", encoding="utf-8") as f:
+        html = f.read()
+    return html.replace("__ARGUS_TOKEN__", API_TOKEN)
 
 
 @app.route("/api/chat", methods=["POST"])
 def chat():
     global conversation_history
     data = request.get_json(force=True)
-    user_message = data.get("message", "").strip()
+    user_message = data.get("message", "")
+    if not isinstance(user_message, str) or len(user_message) > MAX_CHAT_CHARS:
+        return jsonify({"error": f"message must be text, max {MAX_CHAT_CHARS} characters"}), 400
+    user_message = user_message.strip()
     model = data.get("model", "llama3.2")
+
+    global pending_action
+
+    if user_message.lower().startswith("/delete "):
+        target_path = user_message[8:].strip()
+        try:
+            preview = preview_delete(target_path)
+            pending_action["type"] = "delete"
+            pending_action["data"] = target_path
+            kind = "folder" if preview["is_directory"] else f"{preview['size_bytes']} bytes"
+            return jsonify({"reply": f"About to delete: {preview['path']} ({kind}). Type /confirm to proceed, or /cancel to abort.", "checked_system": False})
+        except ActionNotAllowed as e:
+            return jsonify({"reply": f"Blocked: {e}", "checked_system": False})
+
+    if user_message.lower().startswith("/move "):
+        try:
+            src_path, dest_path = user_message[6:].split("|")
+            src_path, dest_path = src_path.strip(), dest_path.strip()
+            preview = preview_move(src_path, dest_path)
+            pending_action["type"] = "move"
+            pending_action["data"] = (src_path, dest_path)
+            return jsonify({"reply": f"About to move: {preview['source']} -> {preview['destination']}. Type /confirm to proceed, or /cancel to abort.", "checked_system": False})
+        except ActionNotAllowed as e:
+            return jsonify({"reply": f"Blocked: {e}", "checked_system": False})
+        except ValueError:
+            return jsonify({"reply": "Usage: /move <source path> | <destination path>", "checked_system": False})
+
+    if user_message.lower().startswith("/install "):
+        package_name = user_message[9:].strip()
+        try:
+            preview = preview_install(package_name)
+            pending_action["type"] = "install"
+            pending_action["data"] = package_name
+            return jsonify({"reply": f"Package: {preview['name'] or 'unknown'} ({package_name})\nVersion: {preview['version'] or 'unknown'}\nType /confirm to install, or /cancel to abort.", "checked_system": False})
+        except ActionNotAllowed as e:
+            return jsonify({"reply": f"Blocked: {e}", "checked_system": False})
+
+    if user_message.lower() == "/confirm":
+        if not pending_action["type"]:
+            return jsonify({"reply": "Nothing pending to confirm.", "checked_system": False})
+        if pending_action["type"] == "delete":
+            result = execute_delete(pending_action["data"])
+            pending_action["type"] = None
+            return jsonify({"reply": f"Deleted: {result['path']}", "checked_system": False})
+        if pending_action["type"] == "move":
+            src_path, dest_path = pending_action["data"]
+            result = execute_move(src_path, dest_path)
+            pending_action["type"] = None
+            return jsonify({"reply": f"Moved: {result['source']} -> {result['destination']}", "checked_system": False})
+        if pending_action["type"] == "install":
+            result = execute_install(pending_action["data"])
+            pending_action["type"] = None
+            status = "succeeded" if result["success"] else "failed"
+            return jsonify({"reply": f"Install {status}.", "checked_system": False})
+
+    if user_message.lower() == "/cancel":
+        pending_action["type"] = None
+        return jsonify({"reply": "Cancelled.", "checked_system": False})
+
+    if user_message.lower() in ("/log", "/actionlog"):
+        recent = get_recent_actions(10)
+        if not recent:
+            return jsonify({"reply": "No actions logged yet.", "checked_system": False})
+        lines = [f"[{e['timestamp']}] {e['action']}: {e.get('path') or e.get('package') or e.get('source', '')}" for e in recent]
+        return jsonify({"reply": "\n".join(lines), "checked_system": False})
 
     if not conversation_history:
         conversation_history = [{"role": "system", "content": build_system_prompt()}]
 
-    checked_system = False
-    if needs_system_data(user_message):
-        report = build_report()
-        flags = build_flags(report)
-        conversation_history.append({
-            "role": "system",
-            "content": "[SYSTEM DATA]\n" + json.dumps(flags, indent=2, default=str),
-        })
-        checked_system = True
-
-    conversation_history.append({"role": "user", "content": user_message})
-    reply = chat_completion(model, conversation_history)
-    conversation_history.append({"role": "assistant", "content": reply})
-
+    reply, checked_system, note = answer_message(model, conversation_history, user_message)
+    if note:
+        reply = f"({note})\n\n{reply}"
     return jsonify({"reply": reply, "checked_system": checked_system})
 
 
@@ -104,7 +164,10 @@ def status():
 @app.route("/api/remember", methods=["POST"])
 def remember():
     data = request.get_json(force=True)
-    text = data.get("text", "").strip()
+    text = data.get("text", "")
+    if not isinstance(text, str) or len(text) > MAX_NOTE_CHARS:
+        return jsonify({"error": f"note must be text, max {MAX_NOTE_CHARS} characters"}), 400
+    text = text.strip()
     if not text:
         return jsonify({"error": "empty note"}), 400
     add_note(text)
@@ -118,5 +181,115 @@ def reset_conversation():
     return jsonify({"ok": True})
 
 
+@app.route("/api/check-file", methods=["POST"])
+def check_file():
+    data = request.get_json(force=True)
+    filename = data.get("filename", "unknown")
+    claimed_ext = data.get("claimed_ext", "")
+    detected_type = data.get("detected_type", "unknown")
+    mismatch = data.get("mismatch", False)
+
+    if detected_type.endswith("image"):
+        return jsonify({
+            "reply": (
+                f"I received the {detected_type}. It is shown above, but the configured "
+                "chat model only receives file metadata and cannot inspect image contents."
+            )
+        })
+
+    global conversation_history
+    if not conversation_history:
+        conversation_history = [{"role": "system", "content": build_system_prompt()}]
+
+    system_note = (
+        f"[FILE CHECK]\nFilename: {filename}\nClaimed extension: {claimed_ext}\n"
+        f"Actual detected file type (from file content, not extension): {detected_type}\n"
+        f"Mismatch between extension and real content: {mismatch}"
+        "\n\nImportant: 'unknown/unrecognized binary format' for a file whose extension "
+        "suggests plain text (like .txt, .java, .py, .json, .csv, .md) is completely normal "
+        "and NOT suspicious - plain text files don't have a distinctive byte signature. Only "
+        "raise genuine concern for real extension/content mismatches (e.g. a file claiming to "
+        "be an image or document but actually being an executable)."
+    )
+    conversation_history.append({"role": "system", "content": system_note})
+    conversation_history.append({
+        "role": "user",
+        "content": f"I just dropped a file called '{filename}' onto you. Explain what you found and whether I should be concerned.",
+    })
+    reply = chat_completion("llama3.2", conversation_history)
+    conversation_history.append({"role": "assistant", "content": reply})
+
+    return jsonify({"reply": reply})
+
+
+@app.route("/api/check-folder", methods=["POST"])
+def check_folder():
+    data = request.get_json(force=True)
+    folder_name = data.get("folder_name", "unknown")
+    file_count = data.get("file_count", 0)
+    truncated = data.get("truncated", False)
+    type_breakdown = data.get("type_breakdown", {})
+    mismatches = data.get("mismatches", [])
+
+    global conversation_history
+    if not conversation_history:
+        conversation_history = [{"role": "system", "content": build_system_prompt()}]
+
+    breakdown_str = "\n".join(f"  - {t}: {c}" for t, c in type_breakdown.items()) or "  (none)"
+    mismatch_str = "\n".join(
+        f"  - {m['path']} (claims .{m['claimed_ext']}, actually {m['detected_type']})"
+        for m in mismatches
+    ) or "  none"
+
+    system_note = (
+        f"[FOLDER CHECK]\nFolder: {folder_name}\nFiles scanned: {file_count}"
+        f"{' (truncated at 200 files - folder has more)' if truncated else ''}\n"
+        f"File types found:\n{breakdown_str}\n"
+        f"Extension/content mismatches found:\n{mismatch_str}"
+        "\n\nImportant: 'unknown/unrecognized binary format' for a file whose extension "
+        "suggests plain text (like .txt, .java, .py, .json, .csv, .md) is completely normal "
+        "and NOT suspicious - plain text files don't have a distinctive byte signature. Only "
+        "raise genuine concern for real extension/content mismatches (e.g. a file claiming to "
+        "be an image or document but actually being an executable)."
+    )
+    conversation_history.append({"role": "system", "content": system_note})
+    conversation_history.append({
+        "role": "user",
+        "content": f"I just dropped a folder called '{folder_name}' onto you. Summarize what's in it and flag anything concerning.",
+    })
+    reply = chat_completion("llama3.2", conversation_history)
+    conversation_history.append({"role": "assistant", "content": reply})
+
+    return jsonify({"reply": reply})
+
+
+@app.route("/api/voice/start", methods=["POST"])
+def voice_start():
+    try:
+        start_recording()
+        return jsonify({"ok": True})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/voice/stop", methods=["POST"])
+def voice_stop():
+    try:
+        text = stop_recording_and_transcribe()
+        return jsonify({"text": text})
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/voice/speak", methods=["POST"])
+def voice_speak():
+    data = request.get_json(force=True)
+    text = data.get("text", "").strip()
+    if not text:
+        return jsonify({"error": "no text provided"}), 400
+    threading.Thread(target=speak_text, args=(text,), daemon=True).start()
+    return jsonify({"ok": True})
+
+
 if __name__ == "__main__":
-    app.run(port=5100)
+    app.run(host="127.0.0.1", port=5100, threaded=True)

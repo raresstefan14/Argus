@@ -26,23 +26,27 @@ LLM (Ollama). No data ever leaves your computer.
   issues (high CPU, high RAM, high disk usage, external network connections)
   *before* the LLM ever sees the data, so explanations stay specific and don't
   hallucinate vague warnings
+- **Tool calling** — in chat mode and the desktop app, the model decides on its
+  own when to look at your system, by calling read-only tools (system report,
+  startup programs, outdated software, large files, Wi-Fi security,
+  Defender/Firewall status). Delete, move and install are never tools: they
+  stay commands you type, with `/confirm`. Models without tool support fall
+  back automatically to keyword detection
 - **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
   with a fixed explanation style (`--persona cybersecurity/programmer/student/
   nontechnical`)
 - **Security & maintenance audits** (`security_audit.py`) — outdated software
   (via winget), Wi-Fi security, camera/microphone app permissions, startup
   programs, Windows Defender/Firewall status, and large files eating disk space
-- **Built-in local network scanner** (`network_scanner.py`) — a lightweight
-  multi-threaded TCP port scanner, restricted to localhost/private network
-  addresses only, for safety
 - **Background monitoring** (`background_monitor.py`) — runs silently and sends
   a Windows toast notification only when something is actually worth noticing,
   avoiding repeat alerts for the same issue
 - **PDF export** (`/export` or `/pdf`) — save the current diagnostic (system
   overview, flagged issues, and the copilot's explanation) as a shareable PDF
-- **Local multi-machine dashboard** (`dashboard_server.py` /
-  `dashboard_client.py`) — a small local web dashboard that aggregates reports
-  from multiple machines on your local network, with color-coded status
+- **Desktop app** (`desktop_app.py`) — opens Argus in a native window
+  (pywebview) with the `app.html` UI: chat, system status, file/folder checks
+  and voice input, served by a local Flask API (`app_api.py`) on
+  `127.0.0.1:5100` that reuses the existing modules
 - **Guarded file/app actions** (`file_actions.py`) — `/delete`, `/move`, and
   `/install` always show a preview and require a separate `/confirm` step,
   restricted to your Desktop, Downloads, and Temp folders, and logged locally
@@ -58,6 +62,17 @@ ollama pull qwen2.5:7b
 
   (a smaller/faster option is `llama3.2`, about 2 GB, good enough for basic use
   on a CPU-only machine)
+
+  Both recommended models support **tool calling**. Other model families that
+  support it include `llama3.1`, `llama3.3`, `qwen3`, `qwen2.5-coder`,
+  `mistral`, `mistral-nemo`, `mistral-small`, `command-r`, `granite3`,
+  `hermes3` and `gpt-oss`. Models such as `gemma2`, `phi3`, `llama2` and the
+  original `llama3` do not; with them Argus still works, using keyword
+  detection instead (it prints a one-time note). To check any model:
+
+ollama show <model>
+
+  and look for `tools` under **Capabilities**.
 
 ## Installation
 
@@ -94,12 +109,9 @@ python main.py --persona student --model llama3.2
 python background_monitor.py
 
 
-**Local multi-machine dashboard:**
+**Desktop app:**
 
-python dashboard_server.py
-
-Then point other machines' `background_monitor.py` at it via a
-`dashboard_config.json` file (see comments in `dashboard_client.py`).
+python desktop_app.py
 
 ## Project structure
 
@@ -109,20 +121,19 @@ personas.py # explanation styles for one-shot mode
 memory.py # persistent user preferences
 ollama_client.py # talks to the local Ollama server
 chat.py # main conversational entry point
+copilot_core.py # shared system prompt, read-only tools, tool-calling/keyword fallback
 main.py # one-shot report entry point
 security_audit.py # Windows-native security/maintenance checks
-network_scanner.py # built-in lightweight local port scanner
 background_monitor.py # silent background watchdog + notifications
 export_pdf.py # PDF report generation
-dashboard_server.py / dashboard_client.py # multi-machine local dashboard
+app_api.py # local Flask API used by the desktop app
+desktop_app.py # native desktop window (pywebview)
+app.html # desktop app UI
 file_actions.py # guarded delete/move/install
 
 
 ## Legal & safety notes
 
-- The built-in network scanner only ever targets localhost or private network
-  addresses (your own devices) — scanning networks you don't own without
-  permission may be illegal in most jurisdictions.
 - File actions (`/delete`, `/move`) are restricted to Desktop, Downloads, and
   Temp, and always require an explicit `/confirm` after a preview.
 - This is a personal diagnostic/advisory tool, not a replacement for real

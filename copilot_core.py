@@ -1,0 +1,140 @@
+"""
+copilot_core.py — Shared prompt logic for chat.py (terminal) and app_api.py (desktop app):
+base system prompt, system prompt building (language + memory), the [SYSTEM DATA] block,
+and answering a message with Ollama tool calling (fallback: keyword detection).
+
+Tools are READ-ONLY on purpose. Delete/move/install are NEVER tools: they stay
+user-typed commands with /confirm (see file_actions.py).
+"""
+
+import json
+
+from collector import build_report
+from analyzer import build_flags
+from memory import load_memory, format_memory_for_prompt
+from ollama_client import chat_completion, ToolsNotSupported
+from security_audit import (
+    check_startup_programs, check_outdated_software, find_large_files, check_wifi_security,
+    check_defender_firewall,
+)
+
+BASE_SYSTEM_PROMPT_CORE = (
+    "You are a local computer diagnostic copilot who speaks naturally with the user, "
+    "like a knowledgeable colleague, not like an automated report.\n\n"
+    "You do not have a fixed user profile — infer from the conversation who the person is "
+    "(for example: student, programmer, cybersecurity specialist, or someone without technical experience) "
+    "and AUTOMATICALLY adapt the technical level of your explanations as you learn more, "
+    "without asking for that explicitly unless needed. If the information really matters for how "
+    "you should answer and you do not yet know it, you may briefly ask who the user is.\n\n"
+    "When you receive a block labeled '[SYSTEM DATA]', discuss ONLY what appears there — do not "
+    "invent processes, connections, or risks that are not in the data. Name exactly the processes, "
+    "PIDs, or IP addresses in the data, never generic (\"some processes\"). If the data shows nothing "
+    "unusual, say that clearly; do not invent concerns. Treat reported disk-free space and other "
+    "system measurements as verified readings; do not ask the user to check or re-check a value "
+    "that is already provided. For PC specification questions, use only "
+    "the hardware_specs fields in SYSTEM DATA; never guess missing models or specifications, "
+    "and say when a value is unavailable."
+)
+
+TRIGGER_KEYWORDS = [
+    "cpu", "ram", "memory", "process", "processes",
+    "network", "connection", "check", "scan",
+    "diagnostic", "system", "computer", "pc", "spec", "hardware", "processor", "graphics", "gpu",
+    "disk", "storage", "free space",
+    "slow", "virus", "trojan", "malware",
+]
+
+
+def needs_system_data(user_message: str) -> bool:
+    msg = user_message.lower()
+    return any(kw in msg for kw in TRIGGER_KEYWORDS)
+
+
+def format_system_data(flags: dict) -> str:
+    return "[SYSTEM DATA]\n" + json.dumps(flags, indent=2, ensure_ascii=False, default=str)
+
+
+def build_system_prompt(language: str = "auto") -> str:
+    """Promptul de baza + instructiunea de limba + notitele din memorie (citite la fiecare apel)."""
+    if language.lower() == "auto":
+        lang_instruction = "\n\nSpeak in the language the user writes in, adapting if they switch languages."
+    else:
+        lang_instruction = (
+            f"\n\nALWAYS respond in language: {language}, regardless of the user's input language, "
+            f"unless they explicitly ask to change it."
+        )
+    return BASE_SYSTEM_PROMPT_CORE + lang_instruction + format_memory_for_prompt(load_memory())
+
+
+def get_system_report() -> dict:
+    return build_flags(build_report())
+
+
+# nume tool -> (functie fara argumente, descriere pentru model)
+READ_ONLY_TOOLS = {
+    "get_system_report": (get_system_report,
+        "Live CPU, RAM, disk, running processes, network connections and hardware_specs, "
+        "already checked by a rule-based analyzer. Use for any question about this computer's "
+        "state, performance, specs or suspicious activity."),
+    "check_startup_programs": (check_startup_programs,
+        "List programs that start automatically with Windows."),
+    "check_outdated_software": (check_outdated_software,
+        "List installed applications that have updates available (via winget). Slow: up to 30s."),
+    "find_large_files": (find_large_files,
+        "Find the largest files (100 MB or more) in Downloads and Desktop, to free disk space."),
+    "check_wifi_security": (check_wifi_security,
+        "Check the authentication type of the currently connected Wi-Fi network."),
+    "check_defender_firewall": (check_defender_firewall,
+        "Check whether Windows Defender antivirus/real-time protection and Windows Firewall "
+        "(Domain, Private, Public profiles) are turned on."),
+}
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": {}},
+    }}
+    for name, (_func, description) in READ_ONLY_TOOLS.items()
+]
+
+# modele la care Ollama a refuzat tools; nota de fallback se afiseaza o singura data per model
+_models_without_tools = set()
+
+
+def run_tool(name: str) -> str:
+    """Executa un tool read-only si returneaza rezultatul ca bloc [SYSTEM DATA]."""
+    entry = READ_ONLY_TOOLS.get(name)
+    if entry is None:
+        return f"Error: unknown tool '{name}'."
+    try:
+        return format_system_data(entry[0]())
+    except Exception as e:
+        return f"Error running {name}: {e}"
+
+
+def answer_message(model: str, history: list, user_message: str) -> tuple:
+    """Adauga mesajul in history, obtine raspunsul modelului si il adauga si pe el.
+    Returneaza (reply, checked_system, note); note e text doar la primul fallback pe un model."""
+    note = None
+    if model not in _models_without_tools:
+        history.append({"role": "user", "content": user_message})
+        first_new = len(history)
+        try:
+            reply = chat_completion(model, history, tools=TOOLS, run_tool=run_tool)
+        except ToolsNotSupported:
+            history.pop()
+            _models_without_tools.add(model)
+            note = (f"Note: model '{model}' does not support tool calling, "
+                    f"falling back to keyword detection.")
+        else:
+            checked_system = any(m.get("role") == "tool" for m in history[first_new:])
+            history.append({"role": "assistant", "content": reply})
+            return reply, checked_system, None
+
+    checked_system = needs_system_data(user_message)
+    if checked_system:
+        history.append({"role": "system", "content": format_system_data(get_system_report())})
+    history.append({"role": "user", "content": user_message})
+    reply = chat_completion(model, history)
+    history.append({"role": "assistant", "content": reply})
+    return reply, checked_system, note
