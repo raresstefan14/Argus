@@ -7,6 +7,7 @@ de 30 de zile se șterg automat. Totul rămâne în history.db, pe acest calcula
 import json
 import os
 import sqlite3
+import statistics
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -122,3 +123,30 @@ def summary_for_period(start, end) -> dict:
         ],
     })
     return summary
+
+
+def process_baselines(days: int = 7, min_samples: int = 20) -> dict:
+    """CPU-ul obișnuit (medie + deviație standard) al proceselor care apar des în top 5,
+    din ultimele `days` zile. Un proces intră doar cu cel puțin `min_samples` apariții.
+    days_of_data = intervalul dintre primul și ultimul snapshot din fereastră."""
+    end = datetime.now()
+    snapshots = get_range(end - timedelta(days=days), end)
+    if not snapshots:
+        return {"days_of_data": 0.0, "baselines": {}}
+    first = datetime.strptime(snapshots[0]["timestamp"], TIME_FORMAT)
+    last = datetime.strptime(snapshots[-1]["timestamp"], TIME_FORMAT)
+
+    samples = {}
+    for s in snapshots:
+        for p in s["top_processes"]:
+            if p.get("name") and p.get("cpu_percent") is not None:
+                samples.setdefault(p["name"], []).append(p["cpu_percent"])
+
+    # shortcut: CPU-ul e salvat doar când procesul e în top 5, deci media e cea „din momentele active”
+    # (mai mare decât media reală) — detectarea iese mai prudentă; dacă vrei media reală, salvează mai multe procese
+    baselines = {
+        name: {"mean": round(statistics.mean(values), 2), "stdev": round(statistics.stdev(values), 2),
+               "samples": len(values)}
+        for name, values in samples.items() if len(values) >= min_samples
+    }
+    return {"days_of_data": round((last - first).total_seconds() / 86400, 1), "baselines": baselines}
