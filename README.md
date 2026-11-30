@@ -2,120 +2,150 @@
  <img src="assets/image.png" alt="Argus logo" width="180">
 </p>
 
-
-
 # Argus — Local Offline System Copilot
 
+[![tests](https://github.com/raresstefan14/Argus/actions/workflows/tests.yml/badge.svg)](https://github.com/raresstefan14/Argus/actions/workflows/tests.yml)
+
 A privacy-first, fully offline AI copilot that watches your CPU, RAM, disk, running
-processes, and network connections, and explains what it sees in plain language —
-adapted to who you are (student, programmer, cybersecurity specialist, or someone
-with no technical background). Everything runs on your own machine via a local
-LLM (Ollama). No data ever leaves your computer.
+processes, network connections and hardware, and explains what it sees in plain
+language — adapted to who you are (student, programmer, cybersecurity specialist,
+or someone with no technical background). Everything runs on your own machine via
+a local LLM (Ollama). No data ever leaves your computer.
+
+<p align="center">
+ <img src="assets/screenshot.png" alt="Argus desktop app: chat, History charts and Settings" width="420">
+</p>
 
 ## Features
 
-- **Conversational chat mode** (`chat.py`) — talk to it naturally in the terminal;
-  it infers your technical level from the conversation and adapts explanations
-  automatically, without asking you to pick a fixed profile. Answers stream in as
-  the model writes them, with a short status line while a tool runs
-- **Multi-language support** — pick the reply language at startup (default:
-  English), or switch anytime mid-conversation with `/lang <language>`
-- **Persistent memory** — teach it preferences or corrections with `/remember`,
-  list them with `/memory`, remove one with `/forget <n>`; these carry over
-  between sessions, without any real model fine-tuning
-- **Grounded diagnostics** — a rule-based analyzer (`analyzer.py`) flags real
-  issues (high CPU, high RAM, high disk usage, external network connections)
-  *before* the LLM ever sees the data, so explanations stay specific and don't
-  hallucinate vague warnings
-- **Tool calling** — in chat mode and the desktop app, the model decides on its
-  own when to look at your system, by calling read-only tools (system report,
-  startup programs, outdated software, large files, Wi-Fi security,
-  Defender/Firewall status, recent crashes and critical events, disk/battery/temperature
-  health, metrics history). Delete, move and install are never tools: they
-  stay commands you type, with `/confirm`. Models without tool support fall
-  back automatically to keyword detection
-- **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
-  with a fixed explanation style (`--persona cybersecurity/programmer/student/
-  nontechnical`)
-- **Security & maintenance audits** (`security_audit.py`) — outdated software
-  (via winget), Wi-Fi security, camera/microphone app permissions, startup
-  programs, Windows Defender/Firewall status, and large files eating disk space.
-  Startup programs show the executable path, digital signature and publisher,
-  orphaned entries (executable no longer on disk), entries in Temp/AppData, and
-  an estimated boot impact (from Windows boot-performance events when present,
-  otherwise from executable size). Recent critical events (last 7 days, System
-  and Application logs) are grouped by source, with blue screens, unexpected
-  shutdowns, app crashes and disk errors marked and explained in plain words.
-  These checks only report: nothing is disabled or changed
-- **Hardware health** (`hardware_health.py`, `/health` in chat) — disk health
-  (SMART status; wear, temperature and read errors when run as administrator),
-  laptop battery wear (design vs. current full-charge capacity, via `powercfg`),
-  and temperatures where the system exposes them (usually not on Windows)
-- **Background monitoring** (`background_monitor.py`) — runs silently and sends
-  a Windows toast notification only when something is actually worth noticing,
-  avoiding repeat alerts for the same issue. With `--tray` it shows the mascot
-  in the system tray (idle / warning / alert, thinking during a check)
-- **Metrics history** (`history.py`) — every background monitor run saves a
-  snapshot (CPU, RAM, disk, top 5 processes by CPU, suspicious connection
-  count) to a local SQLite file, `history.db`; data older than 30 days (configurable
-  in Settings) is deleted automatically. Ask things like *"why was my PC slow last night?"* in
-  chat, or read it from the desktop app's API at `/api/history?hours=24`
-- **PDF export** (`/export` or `/pdf`) — save the current diagnostic (system
-  overview, flagged issues, and the copilot's explanation) as a shareable PDF
-- **Desktop app** (`desktop_app.py`) — opens Argus in a native window
-  (pywebview) with the `app.html` UI: streaming chat, system status, file/folder
-  checks, voice input, a History panel (CPU/RAM charts for 24 hours / 7 days) and
-  a Settings panel, served by a local Flask API (`app_api.py`) on
-  `127.0.0.1:5100` that reuses the existing modules. The API only answers the
-  app's own page (per-run token, Origin and Host checks)
-- **Settings & first-run wizard** (`settings.py`) — model, reply language,
-  monitor interval, notifications, extra allowed folders and history retention,
-  stored locally in `settings.json`. On first start the desktop app walks you
-  through checking Ollama, picking a model, the language, and optionally starting
-  the background monitor
-- **Guarded file/app actions** (`file_actions.py`) — `/delete`, `/move`, and
-  `/install` always show a preview and require a separate `/confirm` step,
-  restricted to your Desktop, Downloads, and Temp folders (plus folders you add in
-  Settings), and logged locally
-  with `/log`. The AI model never executes an action on its own.
+### Chat that looks at your PC by itself
+- **Conversational chat** in the terminal (`chat.py`) or the desktop app. It infers
+  your technical level from the conversation and adapts its explanations, without
+  asking you to pick a fixed profile
+- **Tool calling** — the model decides on its own when to look at your system, by
+  calling **read-only** tools: system report, startup programs, outdated software,
+  large files, Wi-Fi security, Defender/Firewall status, recent crashes and critical
+  events, disk/battery/temperature health, and the metrics history. Up to 5 tool
+  calls per message. Models without tool support fall back automatically to keyword
+  detection (with a one-time note)
+- **Streaming answers** — text appears as the model writes it, with a short status
+  line while a tool runs (*"Checking antivirus and firewall..."*)
+- **Multi-language** — replies in the language you write in (`auto`, the default)
+  or in a fixed language; switch anytime with `/lang <language>`
+- **Persistent memory** — teach it preferences with `/remember`, list them with
+  `/memory`, remove one with `/forget <n>`; they carry over between sessions
+
+### Grounded diagnostics
+- **Rule-based analyzer** (`analyzer.py`) — flags real issues (high CPU, high RAM,
+  full disk, external network connections) *before* the LLM sees the data, so
+  explanations name exact processes, PIDs and addresses instead of vague warnings
+- **Baseline anomaly detection** — learns how much CPU each frequent process
+  usually uses (last 7 days) and flags a process running far above its normal
+  (mean + 3 standard deviations, and above 10%), so the model can say *"chrome
+  usually uses 8%, now 60%"*. Turns on after 3 days of history; the fixed
+  thresholds stay in place
+
+### Security & maintenance audits (`security_audit.py`) — report only, nothing is changed
+- **Startup programs** — executable path, digital signature and publisher, orphaned
+  entries (executable no longer on disk), entries in Temp/AppData, and estimated
+  boot impact (from Windows boot-performance events when present, otherwise from
+  executable size)
+- **Event log** — Critical and Error events from the System and Application logs
+  (last 7 days), grouped by source, with blue screens, unexpected shutdowns, app
+  crashes and disk errors marked and explained in plain words
+- **Windows Defender and Firewall** status, **Wi-Fi security**, **outdated
+  software** (via winget) and **large files** eating disk space
+
+### Hardware health (`hardware_health.py`, `/health` in chat)
+- Disk health (SMART status; wear, temperature and read errors when run as
+  administrator), laptop battery wear (design vs. current full-charge capacity,
+  via `powercfg`), and temperatures where the system exposes them (usually not on
+  Windows)
+
+### History and charts
+- **Metrics history** (`history.py`) — the background monitor saves a snapshot
+  (CPU, RAM, disk, top 5 processes, suspicious connection count) to a local SQLite
+  file, `history.db`, and deletes data older than 30 days (configurable). Ask
+  *"why was my PC slow last night?"* in chat
+- **History panel** in the desktop app — CPU and RAM charts for the last 24 hours
+  or 7 days, with hover details, average and peak; drawn locally, no external
+  libraries
+
+### Background monitor and tray
+- **Background monitor** (`background_monitor.py`) — runs silently and sends a
+  Windows notification only when something is worth noticing, without repeating
+  the same alert
+- **Tray icon** (`--tray`) — the mascot shows the state (idle / warning / alert,
+  thinking during a check), with a menu to open Argus, check now, pause
+  notifications for one hour, or quit
+
+### Desktop app, settings and setup
+- **Desktop app** (`desktop_app.py`) — a native window (pywebview) with streaming
+  chat, system status, file/folder checks, voice input, and the History and
+  Settings panels, served by a local Flask API (`app_api.py`) on `127.0.0.1:5100`
+- **Settings** (`settings.py`, `settings.json`) — model, reply language, monitor
+  interval, notifications, extra allowed folders and history retention, used by
+  the chat, the desktop app, the one-shot report and the monitor
+- **First-run wizard** — on first start the desktop app checks that Ollama is
+  running (with the install link if not), lists your installed models (or
+  recommends one), asks for the language, and can start the background monitor
+
+### Also included
+- **Guarded file/app actions** (`file_actions.py`) — `/delete`, `/move` and
+  `/install`, always with a preview and a separate `/confirm` (see [Security](#security))
+- **One-shot report** (`main.py`) — a quick, non-conversational diagnostic with a
+  fixed explanation style (`--persona cybersecurity/programmer/student/nontechnical`)
+
+## Recommended Ollama models
+
+Argus works best with a model that supports **tool calling**:
+
+| Model | Size | Notes |
+|---|---|---|
+| `qwen2.5:7b` | ~4.7 GB | Recommended: better explanations, supports tools |
+| `llama3.2` | ~2 GB | Smaller and faster, fine on a CPU-only laptop, supports tools |
+
+Other model families with tool support include `llama3.1`, `llama3.3`, `qwen3`,
+`qwen2.5-coder`, `mistral`, `mistral-nemo`, `mistral-small`, `command-r`,
+`granite3`, `hermes3` and `gpt-oss`. Models such as `gemma2`, `phi3`, `llama2` and
+the original `llama3` do not support tools; Argus still works with them, using
+keyword detection instead. To check any model, run `ollama show <model>` and look
+for `tools` under **Capabilities**.
 
 ## Requirements
 
+- Windows 10/11 (the audits and hardware checks use Windows tools; the chat and
+  analyzer also run elsewhere)
 - Python 3.10+
-- [Ollama](https://ollama.com/download) installed and running locally
-- A pulled model, for example:
+- [Ollama](https://ollama.com/download) installed and running locally, with a model
+  pulled, for example:
 
+```
 ollama pull qwen2.5:7b
-
-  (a smaller/faster option is `llama3.2`, about 2 GB, good enough for basic use
-  on a CPU-only machine)
-
-  Both recommended models support **tool calling**. Other model families that
-  support it include `llama3.1`, `llama3.3`, `qwen3`, `qwen2.5-coder`,
-  `mistral`, `mistral-nemo`, `mistral-small`, `command-r`, `granite3`,
-  `hermes3` and `gpt-oss`. Models such as `gemma2`, `phi3`, `llama2` and the
-  original `llama3` do not; with them Argus still works, using keyword
-  detection instead (it prints a one-time note). To check any model:
-
-ollama show <model>
-
-  and look for `tools` under **Capabilities**.
+```
 
 ## Installation
 
+```
 pip install -r requirements.txt
-
-For development (tests): `pip install -r requirements-dev.txt`
-
+```
 
 ## Usage
 
-**Conversational mode (recommended):**
+**Desktop app (recommended):**
 
+```
+python desktop_app.py
+```
+
+On first start (no `settings.json` yet) it opens the setup wizard; afterwards
+everything can be changed from the **Settings** button.
+
+**Terminal chat:**
+
+```
 python chat.py
-
-You'll be asked to pick a reply language, then you can just talk to it
-normally. Some useful commands:
+```
 
 | Command | What it does |
 |---|---|
@@ -123,86 +153,114 @@ normally. Some useful commands:
 | `/remember <text>` | teach it a preference |
 | `/memory` | list saved preferences |
 | `/forget <n>` | remove a saved preference |
-| `/export` or `/pdf` | save current diagnostic as a PDF |
-| `/delete <path>` / `/move <src> \| <dst>` / `/install <package>` | guarded file/app actions (requires `/confirm`) |
-| `/log` | show recent file/app actions |
 | `/health` | check disks, battery and temperatures |
+| `/delete <path>` / `/move <src> \| <dst>` / `/install <package>` | guarded file/app actions (then `/confirm` or `/cancel`) |
+| `/log` | show recent file/app actions |
 | `exit` | quit |
 
-**One-shot report mode:**
+**One-shot report:**
 
+```
 python main.py --persona student --model llama3.2
+```
 
+**Background monitor:**
 
-**Background monitor (silent, notifies only when needed):**
+```
+python background_monitor.py          # silent, notifications only
+python background_monitor.py --tray   # with the mascot in the system tray
+```
 
-python background_monitor.py
+It records the metrics history (one snapshot every 15 minutes by default), so keep
+it running if you want history charts and anomaly detection. The tray menu has
+*Deschide Argus* (open the desktop app), *Verifică acum* (check now), *Pauză
+notificări 1h* (pause notifications for one hour) and *Ieșire* (quit).
+`install_background_task.bat` registers it to start at logon.
 
-It also records the metrics history (one snapshot every 15 minutes by default,
-configurable in Settings), so keep it running if you want to ask about past
-slowdowns. To see it in the system tray instead:
+Settings are read by every part of Argus; `--model` and `--lang` on the command
+line still override them.
 
-python background_monitor.py --tray
+## Security
 
-The tray menu has *Deschide Argus* (open the desktop app), *Verifică acum* (check
-now), *Pauză notificări 1h* (pause notifications for one hour) and *Ieșire* (quit).
-
-
-**Desktop app:**
-
-python desktop_app.py
-
-On first start (no `settings.json` yet) it opens the setup wizard; afterwards
-everything can be changed from the Settings button. Settings are read by the
-terminal chat, the one-shot report and the background monitor too; `--model`
-and `--lang` on the command line still override them.
-
-## Tests
-
-pip install -r requirements-dev.txt
-python -m pytest tests
-
-The tests use temporary copies of `settings.json` and `history.db`, mock Ollama
-and winget, and never delete, move or install anything real.
-
-## Project structure
-
-collector.py # gathers CPU/RAM/disk/process/network data
-analyzer.py # rule-based flagging (before the LLM sees anything)
-personas.py # explanation styles for one-shot mode
-memory.py # persistent user preferences
-ollama_client.py # talks to the local Ollama server
-chat.py # main conversational entry point
-copilot_core.py # shared system prompt, read-only tools, tool-calling/keyword fallback
-main.py # one-shot report entry point
-security_audit.py # Windows-native security/maintenance checks
-hardware_health.py # read-only disk, battery and temperature checks
-background_monitor.py # silent background watchdog + notifications
-history.py # local SQLite metrics history (30 days) + period summaries
-settings.py # settings.json: model, language, monitor, folders, retention
-export_pdf.py # PDF report generation
-app_api.py # local Flask API used by the desktop app
-desktop_app.py # native desktop window (pywebview)
-app.html # desktop app UI
-file_actions.py # guarded delete/move/install
-tests/ # pytest tests (analyzer, file actions, local API)
-
-
-## Legal & safety notes
-
-- File actions (`/delete`, `/move`) are restricted to Desktop, Downloads, and
-  Temp, plus folders you add in Settings (never system folders, a drive root or
-  your whole user folder), and always require an explicit `/confirm` after a
-  preview.
+- **Everything stays local.** Ollama, the API and all data (`settings.json`,
+  `memory.json`, `history.db`, `actions_log.json`) live on your machine; nothing is
+  sent to the internet.
+- **Local API protected by a token.** The desktop app's API listens only on
+  `127.0.0.1`. Every `/api/*` request needs a random token generated at each start
+  and given only to the app's own page; requests from other websites are refused
+  by Origin and Host checks (including DNS rebinding). Chat messages and memory
+  notes have length limits.
+- **The AI never acts on its own.** Tools exposed to the model are read-only.
+  Deleting, moving and installing are never tools: they only run from a command
+  you type (`/delete`, `/move`, `/install`), show a preview first, and need a
+  separate `/confirm`. Every executed action is logged (`/log`).
+- **File actions are fenced in.** `/delete` and `/move` only work inside Desktop,
+  Downloads and Temp, plus folders you add in Settings. System folders (Windows,
+  Program Files, ProgramData, Users\Public), a drive root and your whole user
+  folder can never be added; paths are fully resolved, so `..` and links cannot
+  escape an allowed folder.
+- **Installs are exact.** `/install` only accepts valid winget IDs (letters,
+  digits, `.`, `-`, `_`), and the preview and the install use the same
+  `--id <id> --exact` package, showing its name and version before `/confirm`.
+- **Audits only report.** Startup, event log, Defender/Firewall and hardware
+  checks never disable or change anything.
 - This is a personal diagnostic/advisory tool, not a replacement for real
   antivirus/EDR software.
 
+## Tests
+
+```
+pip install -r requirements-dev.txt
+python -m pytest tests
+```
+
+The tests cover the analyzer (thresholds, connections, baseline), file action
+safety (`..`, links, protected folders, `/install` names) and the local API
+(token, Origin, Host). They use temporary copies of `settings.json` and
+`history.db`, mock Ollama and winget, and never delete, move or install anything
+real. They run on every push and pull request (see the badge above).
+
+## Project structure
+
+```
+collector.py          # gathers CPU/RAM/disk/process/network data
+analyzer.py           # rule-based flagging + baseline anomalies (before the LLM sees anything)
+copilot_core.py       # shared system prompt, read-only tools, streaming, keyword fallback
+ollama_client.py      # talks to the local Ollama server (tool calling, streaming)
+chat.py               # terminal chat
+main.py               # one-shot report
+personas.py           # explanation styles for the one-shot report
+memory.py             # persistent user preferences
+security_audit.py     # startup programs, event log, Defender/Firewall, Wi-Fi, winget, large files
+hardware_health.py    # disk, battery and temperature checks
+history.py            # SQLite metrics history, period summaries, process baselines
+background_monitor.py # background watchdog, notifications, tray icon
+settings.py           # settings.json
+file_actions.py       # guarded delete/move/install
+app_api.py            # local Flask API for the desktop app
+desktop_app.py        # native desktop window (pywebview)
+app.html              # desktop app UI (chat, History, Settings, setup wizard)
+voice.py              # voice input/output for the desktop app
+export_pdf.py         # PDF report generation (not wired into chat/app yet)
+tests/                # pytest tests
+```
+
 ## Roadmap
 
-- [x] System tray icon with mascot states (`background_monitor.py --tray`; not animated yet)
+- [x] Tool calling with read-only tools
+- [x] Streaming answers
+- [x] Metrics history with CPU/RAM charts
+- [x] Per-process baseline anomaly detection
+- [x] Hardware health (disk, battery, temperatures)
+- [x] Event log and startup program audits
+- [x] System tray icon with mascot states
 - [x] First-run setup wizard
-- [ ] Standalone `.exe` packaging polish
 - [x] Settings UI (instead of editing JSON/env vars directly)
+- [x] Automated tests and CI
+- [ ] Animated tray mascot
+- [ ] PDF export from chat and the desktop app (`/export`)
+- [ ] Camera/microphone permission check in chat and the desktop app
+- [ ] Standalone `.exe` packaging polish
 
 ## License
 
