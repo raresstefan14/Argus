@@ -115,14 +115,33 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.6; }
   }
-  #history-btn {
-    margin-left: auto; background: #262b35; border: 1px solid #3a4150; border-radius: 6px;
+  #header-actions { margin-left: auto; display: flex; gap: 6px; }
+  .header-btn, .secondary {
+    background: #262b35; border: 1px solid #3a4150; border-radius: 6px;
     padding: 6px 12px; color: #e6e6e6; font-size: 12px; cursor: pointer;
   }
-  #history-btn:hover, .range-btn:hover { background: #3a4150; }
-  #history { display: none; flex: 1; overflow-y: auto; padding: 16px; flex-direction: column; gap: 14px; }
-  body.show-history #history { display: flex; }
-  body.show-history #messages, body.show-history #inputbar, body.show-history #process-chips { display: none; }
+  .header-btn:hover, .range-btn:hover, .secondary:hover { background: #3a4150; }
+  .primary {
+    background: #3ecf6a; border: none; border-radius: 6px; padding: 6px 14px;
+    color: #0f1115; font-weight: 600; font-size: 12px; cursor: pointer;
+  }
+  .panel { display: none; flex: 1; overflow-y: auto; padding: 16px; flex-direction: column; gap: 14px; }
+  body.show-history #history, body.show-settings #settings, body.show-wizard #wizard { display: flex; }
+  body.panel-open #messages, body.panel-open #inputbar, body.panel-open #process-chips { display: none; }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; font-size: 13px; }
+  .field input[type=text], .field input[type=number], .field select {
+    background: #0f1115; border: 1px solid #262b35; border-radius: 6px; padding: 7px 9px; color: #e6e6e6; font-size: 13px;
+  }
+  .field.inline { flex-direction: row; align-items: center; gap: 8px; }
+  .hint { font-size: 12px; color: #9aa0aa; line-height: 1.4; }
+  .warn { font-size: 12px; color: #e3b341; line-height: 1.4; }
+  .error { font-size: 12px; color: #f0554d; line-height: 1.4; }
+  .ok-text { font-size: 12px; color: #3ecf6a; line-height: 1.4; }
+  .folder-row { display: flex; align-items: center; gap: 8px; font-size: 12px; word-break: break-all; }
+  .folder-row > :first-child { flex: 1; }
+  .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .chart-card a { color: #3ecf6a; }
+  code { background: #0f1115; border: 1px solid #262b35; border-radius: 4px; padding: 1px 5px; font-size: 12px; }
   #history-ranges { display: flex; gap: 6px; }
   .range-btn {
     background: #1a1d24; border: 1px solid #262b35; border-radius: 6px;
@@ -139,6 +158,7 @@
     border: 1px solid #3a4150; border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap;
   }
   #history-empty { font-size: 13px; color: #9aa0aa; line-height: 1.4; }
+  .msg.status { color: #9aa0aa; font-style: italic; }
 </style>
 </head>
 <body>
@@ -153,10 +173,56 @@
     <div id="title">Argus</div>
     <div id="subtitle">Local Offline System Copilot</div>
   </div>
-  <button id="history-btn" aria-expanded="false">History</button>
+  <div id="header-actions">
+    <button id="history-btn" class="header-btn" aria-expanded="false">History</button>
+    <button id="settings-btn" class="header-btn" aria-expanded="false">Settings</button>
+  </div>
 </div>
 
-<div id="history">
+<div id="settings" class="panel">
+  <div class="chart-card">
+    <div class="chart-title">Settings</div>
+    <div class="field"><label for="set-model">Ollama model</label>
+      <select id="set-model"></select><div class="hint" id="set-model-hint"></div></div>
+    <div class="field"><label for="set-language">Reply language</label>
+      <input type="text" id="set-language" list="language-options">
+      <div class="hint">"auto" answers in the language you write in.</div></div>
+    <div class="field"><label for="set-interval">Background monitor: check every (minutes)</label>
+      <input type="number" id="set-interval" min="1" max="1440"></div>
+    <div class="field inline"><input type="checkbox" id="set-notifications">
+      <label for="set-notifications">Background monitor notifications</label></div>
+    <div class="field"><label for="set-retention">Keep usage history for (days)</label>
+      <input type="number" id="set-retention" min="1" max="365"></div>
+    <div class="field"><label for="set-folder-input">Folders where /delete and /move are allowed</label>
+      <div id="set-folders"></div>
+      <div class="folder-row"><input type="text" id="set-folder-input" placeholder="D:\Projects" style="flex:1">
+        <button class="secondary" id="set-folder-add">Add</button></div>
+      <div class="warn">Files in an added folder can be deleted or moved with /delete and /move (always after a preview and /confirm). System folders cannot be added.</div></div>
+    <div class="actions"><button class="primary" id="set-save">Save</button></div>
+    <div id="set-message"></div>
+  </div>
+</div>
+
+<div id="wizard" class="panel">
+  <div class="chart-card">
+    <div class="hint" id="wiz-step"></div>
+    <div class="chart-title" id="wiz-title"></div>
+    <div id="wiz-body"></div>
+    <div class="actions">
+      <button class="secondary" id="wiz-skip">Skip setup</button>
+      <button class="secondary" id="wiz-back">Back</button>
+      <button class="primary" id="wiz-next">Next</button>
+    </div>
+    <div id="wiz-message"></div>
+  </div>
+</div>
+
+<datalist id="language-options">
+  <option value="auto"><option value="english"><option value="romanian"><option value="german">
+  <option value="french"><option value="spanish"><option value="italian">
+</datalist>
+
+<div id="history" class="panel">
   <div id="history-ranges">
     <button class="range-btn active" data-hours="24">24 hours</button>
     <button class="range-btn" data-hours="168">7 days</button>
@@ -476,6 +542,7 @@ function addMessage(role, text) {
   div.textContent = text;
   messagesEl.appendChild(div);
   messagesEl.scrollTop = messagesEl.scrollHeight;
+  return div;
 }
 
 async function refreshMood() {
@@ -531,13 +598,18 @@ async function sendMessage() {
   mascotImg.src = MASCOT_IMAGES.thinking;
 
   try {
-    const res = await apiFetch(API + "/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: text }),
-    });
-    const data = await res.json();
-    addMessage("assistant", data.reply);
+    if (text.startsWith("/")) {
+      // /delete, /confirm, /install... nu trec prin model, raman pe endpoint-ul simplu
+      const res = await apiFetch(API + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+      const data = await res.json();
+      addMessage("assistant", data.reply || data.error);
+    } else {
+      await streamReply(text);
+    }
   } catch (e) {
     addMessage("assistant", "Error: could not reach the local copilot API.");
   }
@@ -545,6 +617,56 @@ async function sendMessage() {
   // mascot image will be reset to the correct mood by refreshMood() right after this
   sendBtn.disabled = false;
   refreshMood();
+}
+
+// Citeste /api/chat/stream (Server-Sent Events) cu fetch + ReadableStream: EventSource nu poate trimite tokenul
+async function streamReply(text) {
+  const res = await apiFetch(API + "/api/chat/stream", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: text }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    addMessage("assistant", data.error || "Error: the local copilot API refused the message.");
+    return;
+  }
+  const bubble = addMessage("assistant", "Thinking...");
+  bubble.classList.add("status");
+  let reply = "";
+  const show = (content, isStatus) => {
+    bubble.textContent = content;
+    bubble.classList.toggle("status", isStatus);
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+  };
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const events = buffer.split("\n\n");
+    buffer = events.pop();  // ultimul bucat poate fi incomplet
+    for (const raw of events) {
+      if (!raw.startsWith("data: ")) continue;
+      const ev = JSON.parse(raw.slice(6));
+      if (ev.type === "tool") {
+        mascotImg.src = MASCOT_IMAGES.thinking;
+        if (!reply) show(ev.label, true);
+      } else if (ev.type === "text") {
+        reply += ev.content;
+        show(reply, false);
+      } else if (ev.type === "note") {
+        addMessage("assistant", ev.content).classList.add("status");
+        messagesEl.appendChild(bubble);  // nota ramane deasupra raspunsului
+      } else if (ev.type === "error") {
+        show(reply ? reply + "\n\n" + ev.content : ev.content, false);
+      }
+    }
+  }
+  if (!reply && bubble.classList.contains("status")) show("(no answer)", true);
 }
 
 sendBtn.addEventListener("click", sendMessage);
@@ -558,11 +680,27 @@ const CHART_W = 380, CHART_H = 140, PAD = { left: 30, right: 8, top: 8, bottom: 
 const GAP_MS = 45 * 60 * 1000;  // monitor writes every 15 min; a longer gap means it was off, so break the line
 let historyHours = 24;
 
+const settingsBtn = document.getElementById("settings-btn");
+
+// Un singur panou deschis odata ("history", "settings", "wizard") sau "" pentru chat
+function showPanel(name) {
+  for (const p of ["history", "settings", "wizard"]) document.body.classList.toggle("show-" + p, p === name);
+  document.body.classList.toggle("panel-open", !!name);
+  historyBtn.textContent = name === "history" ? "Chat" : "History";
+  settingsBtn.textContent = name === "settings" ? "Chat" : "Settings";
+  historyBtn.setAttribute("aria-expanded", name === "history");
+  settingsBtn.setAttribute("aria-expanded", name === "settings");
+}
+
 historyBtn.addEventListener("click", () => {
-  const open = document.body.classList.toggle("show-history");
-  historyBtn.textContent = open ? "Chat" : "History";
-  historyBtn.setAttribute("aria-expanded", open);
+  const open = !document.body.classList.contains("show-history");
+  showPanel(open ? "history" : "");
   if (open) loadHistory();
+});
+settingsBtn.addEventListener("click", () => {
+  const open = !document.body.classList.contains("show-settings");
+  showPanel(open ? "settings" : "");
+  if (open) loadSettingsPanel();
 });
 
 document.querySelectorAll(".range-btn").forEach(btn => {
@@ -680,6 +818,234 @@ function drawChart(id, label, snaps, field, stats, start, end) {
     tip.style.display = "none";
   });
 }
+
+// ---- Settings panel + first-run wizard ----
+const el = id => document.getElementById(id);
+
+function textLine(className, text) {
+  const div = document.createElement("div");
+  div.className = className;
+  div.textContent = text;
+  return div;
+}
+
+async function postJson(url, body) {
+  const res = await apiFetch(url, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "request failed");
+  return data;
+}
+
+async function getJson(url) {
+  return (await apiFetch(url)).json();
+}
+
+let settingsState = { defaults: [], extras: [] };
+
+function renderFolders() {
+  const box = el("set-folders");
+  box.innerHTML = "";
+  settingsState.defaults.forEach(path => {
+    const row = document.createElement("div");
+    row.className = "folder-row";
+    row.append(textLine("", path), textLine("hint", "always"));
+    box.append(row);
+  });
+  settingsState.extras.forEach((path, i) => {
+    const row = document.createElement("div");
+    row.className = "folder-row";
+    const remove = document.createElement("button");
+    remove.className = "secondary";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => { settingsState.extras.splice(i, 1); renderFolders(); });
+    row.append(textLine("", path), remove);
+    box.append(row);
+  });
+}
+
+// Ollama listeaza "llama3.2" ca "llama3.2:latest": acelasi model
+function matchModel(models, name) {
+  return models.find(m => m === name || m === name + ":latest");
+}
+
+function fillModelSelect(select, models, saved) {
+  select.innerHTML = "";
+  const current = matchModel(models, saved) || saved;
+  const names = models.includes(current) ? models : [current, ...models];
+  names.forEach(name => {
+    const option = document.createElement("option");
+    option.value = option.textContent = name;
+    select.append(option);
+  });
+  select.value = current;
+}
+
+async function loadSettingsPanel() {
+  el("set-message").innerHTML = "";
+  const [data, ollama] = await Promise.all([getJson("/api/settings"), getJson("/api/setup/ollama")]);
+  const s = data.settings;
+  fillModelSelect(el("set-model"), ollama.models, s.model);
+  el("set-model-hint").textContent = ollama.running
+    ? "Models installed in Ollama."
+    : "Ollama is not running, so only the saved model is listed.";
+  el("set-language").value = s.language;
+  el("set-interval").value = s.monitor_interval_minutes;
+  el("set-notifications").checked = s.notifications;
+  el("set-retention").value = s.history_retention_days;
+  settingsState = { defaults: data.default_allowed_folders, extras: [...s.extra_allowed_folders] };
+  renderFolders();
+}
+
+el("set-folder-add").addEventListener("click", () => {
+  const path = el("set-folder-input").value.trim();
+  if (path && !settingsState.extras.includes(path)) settingsState.extras.push(path);
+  el("set-folder-input").value = "";
+  renderFolders();
+});
+
+el("set-save").addEventListener("click", async () => {
+  const message = el("set-message");
+  message.innerHTML = "";
+  try {
+    const data = await postJson("/api/settings", {
+      model: el("set-model").value,
+      language: el("set-language").value.trim(),
+      monitor_interval_minutes: parseInt(el("set-interval").value, 10),
+      notifications: el("set-notifications").checked,
+      history_retention_days: parseInt(el("set-retention").value, 10),
+      extra_allowed_folders: settingsState.extras,
+    });
+    settingsState.extras = [...data.settings.extra_allowed_folders];
+    renderFolders();
+    message.append(textLine("ok-text", "Saved."));
+    data.warnings.forEach(w => message.append(textLine("warn", w)));
+  } catch (e) {
+    message.append(textLine("error", e.message));
+  }
+});
+
+// Wizard: pasii 1-4; choices se trimit la /api/settings doar la final
+const wizard = { step: 0, model: "llama3.2", language: "auto", startMonitor: false, ollama: null };
+const WIZARD_STEPS = ["Ollama", "Model", "Language", "Background monitor"];
+
+async function renderWizard() {
+  const body = el("wiz-body");
+  body.innerHTML = "";
+  el("wiz-message").innerHTML = "";
+  el("wiz-step").textContent = `Setup · step ${wizard.step + 1} of ${WIZARD_STEPS.length}`;
+  el("wiz-back").hidden = wizard.step === 0;
+  el("wiz-next").textContent = wizard.step === WIZARD_STEPS.length - 1 ? "Finish" : "Next";
+  const recheck = () => {
+    const btn = document.createElement("button");
+    btn.className = "secondary";
+    btn.textContent = "Check again";
+    btn.addEventListener("click", async () => { wizard.ollama = null; await renderWizard(); });
+    return btn;
+  };
+
+  if (wizard.step <= 1 && !wizard.ollama) {
+    body.append(textLine("hint", "Checking Ollama..."));
+    wizard.ollama = await getJson("/api/setup/ollama");
+    body.innerHTML = "";
+  }
+  const ollama = wizard.ollama;
+
+  if (wizard.step === 0) {
+    el("wiz-title").textContent = "Is Ollama running?";
+    if (ollama.running) {
+      body.append(textLine("ok-text", "Ollama is running on this computer."));
+    } else {
+      body.append(textLine("error", "Ollama is not running (or not installed)."));
+      const p = textLine("hint", "Argus needs Ollama to run the AI model locally. Download it from ");
+      const link = document.createElement("a");
+      link.href = ollama.install_url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = ollama.install_url;
+      p.append(link, document.createTextNode(", install and start it, then check again. You can also finish setup now and install it later."));
+      body.append(p, recheck());
+    }
+  } else if (wizard.step === 1) {
+    el("wiz-title").textContent = "Choose a model";
+    if (ollama.models.length) {
+      wizard.model = matchModel(ollama.models, wizard.model) || ollama.models[0];
+      ollama.models.forEach(name => {
+        const row = document.createElement("label");
+        row.className = "field inline";
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "wiz-model";
+        radio.checked = name === wizard.model;
+        radio.addEventListener("change", () => { wizard.model = name; });
+        row.append(radio, document.createTextNode(name));
+        body.append(row);
+      });
+    } else {
+      wizard.model = ollama.recommended;
+      body.append(textLine("warn", "No models are installed yet."));
+      const p = textLine("hint", `Recommended: ${ollama.recommended} (about 2 GB, runs on a normal laptop). Install it from a terminal with `);
+      const code = document.createElement("code");
+      code.textContent = "ollama pull " + ollama.recommended;
+      p.append(code, document.createTextNode(", then check again. Argus will use it once it is installed."));
+      body.append(p, recheck());
+    }
+  } else if (wizard.step === 2) {
+    el("wiz-title").textContent = "Reply language";
+    const field = document.createElement("div");
+    field.className = "field";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.setAttribute("list", "language-options");
+    input.value = wizard.language;
+    input.addEventListener("input", () => { wizard.language = input.value.trim(); });
+    field.append(input, textLine("hint", '"auto" answers in the language you write in. You can change it later in Settings.'));
+    body.append(field);
+  } else {
+    el("wiz-title").textContent = "Background monitor (optional)";
+    body.append(textLine("hint",
+      "It checks your PC every 15 minutes, keeps a usage history and notifies you only when something needs attention. It shows Argus in the system tray."));
+    const row = document.createElement("label");
+    row.className = "field inline";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = wizard.startMonitor;
+    box.addEventListener("change", () => { wizard.startMonitor = box.checked; });
+    row.append(box, document.createTextNode("Start the background monitor now"));
+    body.append(row);
+  }
+}
+
+el("wiz-back").addEventListener("click", () => { wizard.step--; renderWizard(); });
+el("wiz-next").addEventListener("click", async () => {
+  if (wizard.step < WIZARD_STEPS.length - 1) { wizard.step++; renderWizard(); return; }
+  try {
+    await postJson("/api/settings", { model: wizard.model, language: wizard.language || "auto" });
+    if (wizard.startMonitor) await postJson("/api/monitor/start", {});
+    showPanel("");
+    addMessage("assistant", "Setup saved. You can change it anytime in Settings.");
+  } catch (e) {
+    el("wiz-message").append(textLine("error", e.message));
+  }
+});
+el("wiz-skip").addEventListener("click", async () => {
+  await postJson("/api/settings", {});  // creeaza settings.json cu valorile implicite
+  showPanel("");
+});
+
+async function checkFirstRun() {
+  try {
+    const data = await getJson("/api/settings");
+    if (data.first_run) {
+      wizard.model = data.settings.model;
+      wizard.language = data.settings.language;
+      showPanel("wizard");
+      renderWizard();
+    }
+  } catch (e) { /* API not ready: the chat still works */ }
+}
+checkFirstRun();
 
 addMessage("assistant", "Hi! I'm Argus. Ask me anything about your computer.");
 refreshMood();

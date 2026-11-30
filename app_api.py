@@ -4,20 +4,25 @@ app_api.py — Local Flask API that exposes the copilot's existing functionality
 This does NOT duplicate logic — it reuses the existing modules directly.
 """
 
+import json
 import os
 import secrets
+import subprocess
+import sys
 from datetime import datetime, timedelta
 import threading
-from flask import Flask, request, jsonify, abort
+from flask import Flask, request, jsonify, abort, Response
 
 from collector import build_report
-from analyzer import build_flags
-from ollama_client import chat_completion
+from analyzer import build_flags, mood_from_flags
+from ollama_client import chat_completion, list_models
+import psutil
 from memory import add_note
-from history import get_range, summary_for_period, RETENTION_DAYS
-from copilot_core import build_system_prompt, answer_message
+from history import get_range, summary_for_period
+from settings import load_settings, save_settings, settings_exist, SettingsError
+from copilot_core import build_system_prompt, answer_message, answer_message_stream, tool_status
 from file_actions import (
-    ActionNotAllowed, preview_delete, execute_delete,
+    ActionNotAllowed, DEFAULT_SAFE_ROOTS, preview_delete, execute_delete,
     preview_move, execute_move, preview_install, execute_install,
     get_recent_actions,
 )
@@ -35,6 +40,11 @@ MAX_NOTE_CHARS = 500
 # In-memory conversation history for this running session
 conversation_history = []
 pending_action = {"type": None, "data": None}
+
+
+def _new_history() -> list:
+    """Conversatie noua, cu limba din Settings."""
+    return [{"role": "system", "content": build_system_prompt(load_settings()["language"])}]
 
 
 @app.before_request
@@ -66,7 +76,7 @@ def chat():
     if not isinstance(user_message, str) or len(user_message) > MAX_CHAT_CHARS:
         return jsonify({"error": f"message must be text, max {MAX_CHAT_CHARS} characters"}), 400
     user_message = user_message.strip()
-    model = data.get("model", "llama3.2")
+    model = data.get("model", load_settings()["model"])
 
     global pending_action
 
@@ -134,7 +144,7 @@ def chat():
         return jsonify({"reply": "\n".join(lines), "checked_system": False})
 
     if not conversation_history:
-        conversation_history = [{"role": "system", "content": build_system_prompt()}]
+        conversation_history = _new_history()
 
     reply, checked_system, note = answer_message(model, conversation_history, user_message)
     if note:
@@ -142,36 +152,115 @@ def chat():
     return jsonify({"reply": reply, "checked_system": checked_system})
 
 
+def _sse(event: dict) -> str:
+    return "data: " + json.dumps(event, ensure_ascii=False) + "\n\n"
+
+
+@app.route("/api/chat/stream", methods=["POST"])
+def chat_stream():
+    """Raspunsul modelului ca Server-Sent Events: tool (ce ruleaza), text (bucati), note, done / error.
+    Comenzile cu "/" (/delete, /confirm...) raman pe /api/chat."""
+    global conversation_history
+    data = request.get_json(force=True)
+    user_message = data.get("message", "")
+    if not isinstance(user_message, str) or len(user_message) > MAX_CHAT_CHARS:
+        return jsonify({"error": f"message must be text, max {MAX_CHAT_CHARS} characters"}), 400
+    user_message = user_message.strip()
+    model = data.get("model", load_settings()["model"])
+    if not conversation_history:
+        conversation_history = _new_history()
+    history = conversation_history  # generatorul ruleaza dupa ce functia s-a terminat
+
+    def events():
+        checked_system = False
+        try:
+            for kind, value in answer_message_stream(model, history, user_message):
+                if kind == "tool":
+                    checked_system = True
+                    yield _sse({"type": "tool", "name": value, "label": tool_status(value)})
+                else:
+                    yield _sse({"type": kind, "content": value})
+            yield _sse({"type": "done", "checked_system": checked_system})
+        except Exception as e:
+            yield _sse({"type": "error", "content": f"Error: {e}"})
+
+    return Response(events(), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @app.route("/api/status", methods=["GET"])
 def status():
     """Quick status check, used by the mascot to decide its state without a full chat turn."""
     report = build_report()
     flags = build_flags(report)
-    high_cpu = flags.get("high_cpu_processes", [])
-    external = flags.get("external_connections", [])
-    mem_warn = flags.get("memory_warning")
-    disk_warn = flags.get("disk_warning")
-
-    if flags.get("nothing_flagged"):
-        mood = "ok"
-    elif high_cpu or mem_warn or disk_warn:
-        mood = "alert"
-    elif external:
-        mood = "warning"
-    else:
-        mood = "ok"
-    return jsonify({"mood": mood, "flags": flags})
+    return jsonify({"mood": mood_from_flags(flags), "flags": flags})
 
 
 @app.route("/api/history", methods=["GET"])
 def history():
     """Snapshot-urile din ultimele N ore (implicit 24) plus rezumatul lor."""
     hours = request.args.get("hours", "24")
-    if not hours.isdigit() or not 1 <= int(hours) <= RETENTION_DAYS * 24:
-        return jsonify({"error": f"hours must be a whole number between 1 and {RETENTION_DAYS * 24}"}), 400
+    max_hours = load_settings()["history_retention_days"] * 24
+    if not hours.isdigit() or not 1 <= int(hours) <= max_hours:
+        return jsonify({"error": f"hours must be a whole number between 1 and {max_hours}"}), 400
     end = datetime.now()
     start = end - timedelta(hours=int(hours))
     return jsonify({"snapshots": get_range(start, end), "summary": summary_for_period(start, end)})
+
+
+@app.route("/api/settings", methods=["GET"])
+def get_settings():
+    return jsonify({
+        "settings": load_settings(),
+        "first_run": not settings_exist(),
+        "default_allowed_folders": DEFAULT_SAFE_ROOTS,
+    })
+
+
+@app.route("/api/settings", methods=["POST"])
+def update_settings():
+    try:
+        settings, warnings = save_settings(request.get_json(force=True))
+    except SettingsError as e:
+        return jsonify({"error": str(e)}), 400
+    if conversation_history:  # limba noua se aplica si conversatiei deschise
+        conversation_history[0] = _new_history()[0]
+    return jsonify({"settings": settings, "warnings": warnings})
+
+
+@app.route("/api/setup/ollama", methods=["GET"])
+def setup_ollama():
+    """Pentru wizard: ruleaza Ollama si ce modele are instalate."""
+    models = list_models()
+    return jsonify({
+        "running": models is not None,
+        "models": models or [],
+        "recommended": "llama3.2",  # ~2 GB, merge si pe un PC fara placa video
+        "install_url": "https://ollama.com/download",
+    })
+
+
+def _monitor_running() -> bool:
+    for proc in psutil.process_iter(["cmdline"]):
+        try:
+            if any(part.endswith("background_monitor.py") for part in (proc.info["cmdline"] or [])):
+                return True
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return False
+
+
+@app.route("/api/monitor/start", methods=["POST"])
+def start_monitor():
+    """Porneste background_monitor.py --tray (fara fereastra de consola), daca nu ruleaza deja."""
+    if _monitor_running():
+        return jsonify({"ok": True, "already_running": True})
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    subprocess.Popen(
+        [sys.executable, os.path.join(base_dir, "background_monitor.py"), "--tray"],
+        cwd=base_dir, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return jsonify({"ok": True, "already_running": False})
 
 
 @app.route("/api/remember", methods=["POST"])
@@ -212,7 +301,7 @@ def check_file():
 
     global conversation_history
     if not conversation_history:
-        conversation_history = [{"role": "system", "content": build_system_prompt()}]
+        conversation_history = _new_history()
 
     system_note = (
         f"[FILE CHECK]\nFilename: {filename}\nClaimed extension: {claimed_ext}\n"
@@ -229,7 +318,7 @@ def check_file():
         "role": "user",
         "content": f"I just dropped a file called '{filename}' onto you. Explain what you found and whether I should be concerned.",
     })
-    reply = chat_completion("llama3.2", conversation_history)
+    reply = chat_completion(load_settings()["model"], conversation_history)
     conversation_history.append({"role": "assistant", "content": reply})
 
     return jsonify({"reply": reply})
@@ -246,7 +335,7 @@ def check_folder():
 
     global conversation_history
     if not conversation_history:
-        conversation_history = [{"role": "system", "content": build_system_prompt()}]
+        conversation_history = _new_history()
 
     breakdown_str = "\n".join(f"  - {t}: {c}" for t, c in type_breakdown.items()) or "  (none)"
     mismatch_str = "\n".join(
@@ -270,7 +359,7 @@ def check_folder():
         "role": "user",
         "content": f"I just dropped a folder called '{folder_name}' onto you. Summarize what's in it and flag anything concerning.",
     })
-    reply = chat_completion("llama3.2", conversation_history)
+    reply = chat_completion(load_settings()["model"], conversation_history)
     conversation_history.append({"role": "assistant", "content": reply})
 
     return jsonify({"reply": reply})

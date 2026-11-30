@@ -16,11 +16,13 @@ import re
 import time
 from pathlib import Path
 
+from settings import load_settings, SettingsError
+
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "actions_log.json")
 
-# Only these folders are allowed as targets for delete/move.
+# Only these folders (plus extra_allowed_folders from Settings) are allowed as targets for delete/move.
 # NEVER add system folders (Windows, Program Files, System32, etc.) here.
-SAFE_ROOTS = [
+DEFAULT_SAFE_ROOTS = [
     os.path.join(os.path.expanduser("~"), "Desktop"),
     os.path.join(os.path.expanduser("~"), "Downloads"),
     os.environ.get("TEMP", os.path.join(os.path.expanduser("~"), "AppData", "Local", "Temp")),
@@ -45,9 +47,36 @@ class ActionNotAllowed(Exception):
     pass
 
 
+def _safe_roots() -> list:
+    """Desktop, Downloads, Temp (mereu) + folderele adăugate în Settings."""
+    return DEFAULT_SAFE_ROOTS + load_settings()["extra_allowed_folders"]
+
+
+def validate_extra_folder(path: str) -> str:
+    """Verifică un folder pe care utilizatorul vrea să-l adauge în Settings; returnează calea rezolvată.
+    Refuză folderele de sistem și pe cele care le conțin (C:\\, C:\\Users, folderul utilizatorului)."""
+    if not isinstance(path, str) or not path.strip():
+        raise SettingsError("extra_allowed_folders: empty folder path")
+    expanded = os.path.expandvars(os.path.expanduser(path.strip()))
+    if not os.path.isabs(expanded) or not os.path.isdir(expanded):
+        raise SettingsError(f"'{path}' is not an existing folder (use a full path like D:\\Projects)")
+    resolved = Path(expanded).resolve()
+    if _is_blocked(str(resolved)):
+        raise SettingsError(f"'{resolved}' is a protected system location and cannot be allowed.")
+    for protected in BLOCKED_ROOTS + [os.path.expanduser("~")]:
+        try:
+            Path(protected).resolve().relative_to(resolved)
+        except ValueError:
+            continue
+        raise SettingsError(
+            f"'{resolved}' is or contains '{protected}'; choose a more specific folder."
+        )
+    return str(resolved)
+
+
 def _is_within_safe_root(path: str) -> bool:
     resolved = Path(path).resolve()
-    for root in SAFE_ROOTS:
+    for root in _safe_roots():
         try:
             resolved.relative_to(Path(root).resolve())
             return True
@@ -99,7 +128,7 @@ def preview_delete(path: str) -> dict:
         raise ActionNotAllowed(f"Refusing to touch a protected system location: {path}")
     if not _is_within_safe_root(path):
         raise ActionNotAllowed(
-            f"'{path}' is outside the allowed folders (Desktop, Downloads, Temp). "
+            f"'{path}' is outside the allowed folders (Desktop, Downloads, Temp, plus any added in Settings). "
             f"This tool will not delete anything outside those folders."
         )
     is_dir = os.path.isdir(path)
@@ -135,7 +164,7 @@ def preview_move(src: str, dest: str) -> dict:
     if not _is_within_safe_root(src) or not _is_within_safe_root(dest):
         raise ActionNotAllowed(
             "Both source and destination must be inside the allowed folders "
-            "(Desktop, Downloads, Temp)."
+            "(Desktop, Downloads, Temp, plus any added in Settings)."
         )
     return {"source": os.path.abspath(src), "destination": os.path.abspath(dest)}
 
@@ -149,7 +178,7 @@ def execute_move(src: str, dest: str) -> dict:
 
 def preview_install(package_name: str) -> dict:
     """Looks up a package via winget WITHOUT installing it (exact ID match, same as install)."""
-    if not WINGET_ID_PATTERN.match(package_name):
+    if not WINGET_ID_PATTERN.fullmatch(package_name):  # match + $ ar accepta un "\n" final
         raise ActionNotAllowed(
             f"'{package_name}' is not a valid winget ID (allowed: letters, digits, '.', '-', '_')."
         )

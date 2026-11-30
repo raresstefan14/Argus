@@ -15,7 +15,7 @@ from analyzer import build_flags
 from history import summary_for_period
 from hardware_health import check_disk_health, check_battery_health, check_temperatures
 from memory import load_memory, format_memory_for_prompt
-from ollama_client import chat_completion, ToolsNotSupported
+from ollama_client import chat_completion_stream, ToolsNotSupported
 from security_audit import (
     check_startup_programs, check_outdated_software, find_large_files, check_wifi_security,
     check_defender_firewall, check_recent_critical_events,
@@ -148,29 +148,73 @@ def run_tool(name: str, arguments: dict = None) -> str:
         return f"Error running {name}: {e}"
 
 
-def answer_message(model: str, history: list, user_message: str) -> tuple:
-    """Adauga mesajul in history, obtine raspunsul modelului si il adauga si pe el.
-    Returneaza (reply, checked_system, note); note e text doar la primul fallback pe un model."""
-    note = None
+# Ce vede utilizatorul cat ruleaza un tool
+TOOL_STATUS = {
+    "get_system_report": "Checking running processes and system usage",
+    "check_startup_programs": "Checking startup programs",
+    "check_outdated_software": "Checking for software updates (this can take up to 30s)",
+    "find_large_files": "Looking for large files",
+    "check_wifi_security": "Checking Wi-Fi security",
+    "check_defender_firewall": "Checking antivirus and firewall",
+    "check_recent_critical_events": "Reading recent crashes and system errors",
+    "check_disk_health": "Checking disk health",
+    "check_battery_health": "Checking battery health",
+    "check_temperatures": "Reading temperatures",
+    "summary_for_period": "Looking through the usage history",
+}
+
+
+def tool_status(name: str) -> str:
+    return TOOL_STATUS.get(name, f"Running {name}") + "..."
+
+
+def answer_message_stream(model: str, history: list, user_message: str):
+    """Generator: adauga mesajul in history si da evenimentele raspunsului pe masura ce vin:
+      ("note", text)  doar la primul fallback pe un model fara tools,
+      ("tool", nume)  inainte de a rula un tool (sau de a citi datele de sistem in fallback),
+      ("text", bucata) din raspunsul final.
+    La final (sau daca stream-ul e intrerupt) raspunsul primit e adaugat in history."""
     if model not in _models_without_tools:
         history.append({"role": "user", "content": user_message})
-        first_new = len(history)
+        reply = ""
         try:
-            reply = chat_completion(model, history, tools=build_tools(), run_tool=run_tool)
+            for kind, value in chat_completion_stream(model, history, tools=build_tools(), run_tool=run_tool):
+                if kind == "text":
+                    reply += value
+                yield kind, value
         except ToolsNotSupported:
+            # ridicat inainte de orice eveniment, deci in history e doar mesajul utilizatorului
             history.pop()
             _models_without_tools.add(model)
-            note = (f"Note: model '{model}' does not support tool calling, "
-                    f"falling back to keyword detection.")
+            yield "note", (f"Note: model '{model}' does not support tool calling, "
+                           f"falling back to keyword detection.")
         else:
-            checked_system = any(m.get("role") == "tool" for m in history[first_new:])
-            history.append({"role": "assistant", "content": reply})
-            return reply, checked_system, None
+            return
+        finally:
+            if model not in _models_without_tools:
+                history.append({"role": "assistant", "content": reply})
 
-    checked_system = needs_system_data(user_message)
-    if checked_system:
+    if needs_system_data(user_message):
+        yield "tool", "get_system_report"
         history.append({"role": "system", "content": format_system_data(get_system_report())})
     history.append({"role": "user", "content": user_message})
-    reply = chat_completion(model, history)
-    history.append({"role": "assistant", "content": reply})
+    reply = ""
+    try:
+        for kind, value in chat_completion_stream(model, history):
+            reply += value
+            yield kind, value
+    finally:
+        history.append({"role": "assistant", "content": reply})
+
+
+def answer_message(model: str, history: list, user_message: str) -> tuple:
+    """Varianta fara streaming: (reply, checked_system, note)."""
+    reply, checked_system, note = "", False, None
+    for kind, value in answer_message_stream(model, history, user_message):
+        if kind == "text":
+            reply += value
+        elif kind == "tool":
+            checked_system = True
+        elif kind == "note":
+            note = value
     return reply, checked_system, note

@@ -1,7 +1,7 @@
 """
 history.py — Istoric local de metrici (SQLite, doar standard library).
 background_monitor.py salvează un snapshot la fiecare rulare; datele mai vechi
-de 30 de zile se șterg automat. Totul rămâne în history.db, pe acest calculator.
+decât retenția din Settings (implicit 30 de zile) se șterg automat. Totul rămâne în history.db, pe acest calculator.
 """
 
 import json
@@ -12,8 +12,9 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta
 
+from settings import load_settings
+
 DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "history.db")
-RETENTION_DAYS = 30
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"  # ora locală; ca text se sortează corect cronologic
 
 
@@ -63,7 +64,7 @@ def save_snapshot(report: dict, flags: dict) -> None:
         )
         conn.execute(
             "DELETE FROM snapshots WHERE timestamp < ?",
-            ((now - timedelta(days=RETENTION_DAYS)).strftime(TIME_FORMAT),),
+            ((now - timedelta(days=load_settings()["history_retention_days"])).strftime(TIME_FORMAT),),
         )
 
 
