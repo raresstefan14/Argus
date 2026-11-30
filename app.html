@@ -115,6 +115,30 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.6; }
   }
+  #history-btn {
+    margin-left: auto; background: #262b35; border: 1px solid #3a4150; border-radius: 6px;
+    padding: 6px 12px; color: #e6e6e6; font-size: 12px; cursor: pointer;
+  }
+  #history-btn:hover, .range-btn:hover { background: #3a4150; }
+  #history { display: none; flex: 1; overflow-y: auto; padding: 16px; flex-direction: column; gap: 14px; }
+  body.show-history #history { display: flex; }
+  body.show-history #messages, body.show-history #inputbar, body.show-history #process-chips { display: none; }
+  #history-ranges { display: flex; gap: 6px; }
+  .range-btn {
+    background: #1a1d24; border: 1px solid #262b35; border-radius: 6px;
+    padding: 4px 10px; color: #9aa0aa; font-size: 12px; cursor: pointer;
+  }
+  .range-btn.active { background: #262b35; border-color: #3ecf6a; color: #e6e6e6; }
+  .chart-card { background: #1a1d24; border: 1px solid #262b35; border-radius: 12px; padding: 12px; position: relative; }
+  .chart-title { font-size: 13px; font-weight: 600; }
+  .chart-stats { font-size: 12px; color: #9aa0aa; margin: 2px 0 6px; }
+  .chart-card svg { display: block; width: 100%; height: auto; }
+  .chart-card svg text { fill: #9aa0aa; font-size: 10px; }
+  .chart-tooltip {
+    position: absolute; pointer-events: none; display: none; background: #0f1115;
+    border: 1px solid #3a4150; border-radius: 6px; padding: 4px 8px; font-size: 12px; white-space: nowrap;
+  }
+  #history-empty { font-size: 13px; color: #9aa0aa; line-height: 1.4; }
 </style>
 </head>
 <body>
@@ -129,6 +153,17 @@
     <div id="title">Argus</div>
     <div id="subtitle">Local Offline System Copilot</div>
   </div>
+  <button id="history-btn" aria-expanded="false">History</button>
+</div>
+
+<div id="history">
+  <div id="history-ranges">
+    <button class="range-btn active" data-hours="24">24 hours</button>
+    <button class="range-btn" data-hours="168">7 days</button>
+  </div>
+  <div id="history-empty" hidden></div>
+  <div class="chart-card" id="chart-cpu"></div>
+  <div class="chart-card" id="chart-ram"></div>
 </div>
 
 <div id="messages"></div>
@@ -514,6 +549,137 @@ async function sendMessage() {
 
 sendBtn.addEventListener("click", sendMessage);
 inputEl.addEventListener("keydown", (e) => { if (e.key === "Enter") sendMessage(); });
+
+// ---- History panel: CPU/RAM charts from /api/history, drawn as SVG (offline, no libraries) ----
+const historyBtn = document.getElementById("history-btn");
+const historyEmpty = document.getElementById("history-empty");
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CHART_W = 380, CHART_H = 140, PAD = { left: 30, right: 8, top: 8, bottom: 18 };
+const GAP_MS = 45 * 60 * 1000;  // monitor writes every 15 min; a longer gap means it was off, so break the line
+let historyHours = 24;
+
+historyBtn.addEventListener("click", () => {
+  const open = document.body.classList.toggle("show-history");
+  historyBtn.textContent = open ? "Chat" : "History";
+  historyBtn.setAttribute("aria-expanded", open);
+  if (open) loadHistory();
+});
+
+document.querySelectorAll(".range-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".range-btn").forEach(b => b.classList.toggle("active", b === btn));
+    historyHours = Number(btn.dataset.hours);
+    loadHistory();
+  });
+});
+
+function parseTime(ts) { return new Date(ts.replace(" ", "T")); }  // server sends local time
+
+function formatDay(date) {
+  return date.toLocaleDateString([], { weekday: "short" }) + " " + date.getDate();
+}
+
+function formatTime(date, withDay) {
+  const hm = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  return withDay ? formatDay(date) + ", " + hm : hm;
+}
+
+function svgEl(tag, attrs) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+}
+
+async function loadHistory() {
+  try {
+    const res = await apiFetch("/api/history?hours=" + historyHours);
+    const data = await res.json();
+    const snaps = data.snapshots || [];
+    historyEmpty.hidden = snaps.length > 0;
+    historyEmpty.textContent = "No history for this period yet. Keep background_monitor.py running: it saves a snapshot every 15 minutes.";
+    const end = Date.now(), start = end - historyHours * 3600 * 1000;
+    drawChart("chart-cpu", "CPU", snaps, "cpu_total", data.summary && data.summary.cpu_total, start, end);
+    drawChart("chart-ram", "RAM", snaps, "ram_percent", data.summary && data.summary.ram_percent, start, end);
+  } catch (e) {
+    historyEmpty.hidden = false;
+    historyEmpty.textContent = "Error: could not load history from the local API.";
+  }
+}
+
+function drawChart(id, label, snaps, field, stats, start, end) {
+  const card = document.getElementById(id);
+  card.innerHTML = "";
+  const withDay = historyHours > 24;
+  const title = document.createElement("div");
+  title.className = "chart-title";
+  title.textContent = label + " usage (%)";
+  const statLine = document.createElement("div");
+  statLine.className = "chart-stats";
+  statLine.textContent = stats && stats.peak !== null
+    ? `average ${stats.average}% · peak ${stats.peak}% at ${formatTime(parseTime(stats.peak_at), true)}`
+    : "no data";
+  card.append(title, statLine);
+
+  const x = t => PAD.left + (t - start) / (end - start) * (CHART_W - PAD.left - PAD.right);
+  const y = v => PAD.top + (1 - v / 100) * (CHART_H - PAD.top - PAD.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${CHART_W} ${CHART_H}`, role: "img",
+    "aria-label": `${label} usage over the last ${withDay ? "7 days" : "24 hours"}: ${statLine.textContent}` });
+
+  [0, 50, 100].forEach(v => {  // recessive grid
+    svg.append(svgEl("line", { x1: PAD.left, x2: CHART_W - PAD.right, y1: y(v), y2: y(v), stroke: "#262b35" }));
+    const t = svgEl("text", { x: PAD.left - 4, y: y(v) + 3, "text-anchor": "end" });
+    t.textContent = v + "%";
+    svg.append(t);
+  });
+  for (let i = 0; i <= 4; i++) {  // 5 time ticks across the range
+    const tick = start + (end - start) * i / 4;
+    const t = svgEl("text", { x: x(tick), y: CHART_H - 4,
+      "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" });
+    t.textContent = withDay ? formatDay(new Date(tick)) : formatTime(new Date(tick));
+    svg.append(t);
+  }
+
+  const points = snaps.filter(s => s[field] !== null).map(s => ({ t: parseTime(s.timestamp).getTime(), v: s[field] }));
+  let d = "";
+  points.forEach((p, i) => {
+    const jump = i === 0 || p.t - points[i - 1].t > GAP_MS;
+    d += (jump ? "M" : "L") + x(p.t).toFixed(1) + " " + y(p.v).toFixed(1);
+  });
+  if (d) svg.append(svgEl("path", { d, fill: "none", stroke: "#3ecf6a", "stroke-width": 2,
+    "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  points.forEach((p, i) => {  // lone points (between gaps) would be invisible as a line
+    const alone = (i === 0 || p.t - points[i - 1].t > GAP_MS) && (i === points.length - 1 || points[i + 1].t - p.t > GAP_MS);
+    if (alone) svg.append(svgEl("circle", { cx: x(p.t), cy: y(p.v), r: 2.5, fill: "#3ecf6a" }));
+  });
+
+  // hover: crosshair + dot + tooltip on the nearest snapshot
+  const cross = svgEl("line", { y1: PAD.top, y2: CHART_H - PAD.bottom, stroke: "#3a4150", visibility: "hidden" });
+  const dot = svgEl("circle", { r: 4, fill: "#3ecf6a", stroke: "#1a1d24", "stroke-width": 2, visibility: "hidden" });
+  svg.append(cross, dot);
+  const tip = document.createElement("div");
+  tip.className = "chart-tooltip";
+  card.append(svg, tip);
+  if (!points.length) return;
+
+  svg.addEventListener("mousemove", e => {
+    const box = svg.getBoundingClientRect();
+    const mx = (e.clientX - box.left) * CHART_W / box.width;
+    const p = points.reduce((a, b) => Math.abs(x(b.t) - mx) < Math.abs(x(a.t) - mx) ? b : a);
+    cross.setAttribute("x1", x(p.t)); cross.setAttribute("x2", x(p.t));
+    dot.setAttribute("cx", x(p.t)); dot.setAttribute("cy", y(p.v));
+    cross.setAttribute("visibility", "visible"); dot.setAttribute("visibility", "visible");
+    tip.textContent = `${formatTime(new Date(p.t), true)} · ${label} ${p.v}%`;
+    tip.style.display = "block";
+    const cardBox = card.getBoundingClientRect();  // <svg> has no offsetLeft/offsetTop
+    const left = box.left - cardBox.left + x(p.t) * box.width / CHART_W;
+    tip.style.left = Math.min(Math.max(left - tip.offsetWidth / 2, 4), card.clientWidth - tip.offsetWidth - 4) + "px";
+    tip.style.top = (box.top - cardBox.top - tip.offsetHeight / 2) + "px";
+  });
+  svg.addEventListener("mouseleave", () => {
+    cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden");
+    tip.style.display = "none";
+  });
+}
 
 addMessage("assistant", "Hi! I'm Argus. Ask me anything about your computer.");
 refreshMood();

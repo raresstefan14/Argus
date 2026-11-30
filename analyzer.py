@@ -6,9 +6,16 @@ a huge JSON blob - this drastically reduces vague or hallucinated answers,
 especially with small models.
 """
 
+from history import process_baselines
+
 CPU_THRESHOLD = 15.0        # normalized %, per process
 MEMORY_THRESHOLD = 85.0     # % of total RAM used, system-wide
 DISK_THRESHOLD = 90.0       # % of disk used
+
+# Baseline (history.py): an extra signal next to the fixed thresholds above, not a replacement
+ANOMALY_STDEVS = 3          # flag CPU above usual mean + 3 standard deviations...
+ANOMALY_MIN_CPU = 10.0      # ...and above 10% absolute (ignores tiny jumps of idle processes)
+BASELINE_MIN_DAYS = 3       # less history than this -> no anomaly detection
 
 
 def flag_high_cpu_processes(report, threshold=CPU_THRESHOLD):
@@ -30,10 +37,41 @@ def flag_external_connections(report):
     return external
 
 
+def flag_anomalous_processes(report):
+    """Processes using much more CPU than they usually do on this PC (last 7 days).
+    Returns (anomalies, status note for the model)."""
+    try:
+        history = process_baselines(days=7)
+    except Exception as e:
+        return [], f"Anomaly detection unavailable (history could not be read: {e})."
+    if history["days_of_data"] < BASELINE_MIN_DAYS:
+        return [], (
+            f"Anomaly detection is off: only {history['days_of_data']} days of history, "
+            f"needs at least {BASELINE_MIN_DAYS} (background_monitor.py collects it)."
+        )
+
+    anomalies = []
+    for p in report.get("top_processes", []):
+        baseline = history["baselines"].get(p.get("name"))
+        cpu = p.get("cpu_percent") or 0
+        if baseline is None or cpu < ANOMALY_MIN_CPU:
+            continue
+        if cpu > baseline["mean"] + ANOMALY_STDEVS * baseline["stdev"]:
+            anomalies.append({
+                "name": p.get("name"),
+                "pid": p.get("pid"),
+                "cpu_percent": cpu,
+                "usual_cpu_percent": baseline["mean"],
+                "usual_cpu_stdev": baseline["stdev"],
+            })
+    return anomalies, f"Compared against {history['days_of_data']} days of this PC's history."
+
+
 def build_flags(report):
     """Returns a structured summary, ready to send to the LLM."""
     high_cpu = flag_high_cpu_processes(report)
     external_conns = flag_external_connections(report)
+    anomalous, anomaly_note = flag_anomalous_processes(report)
     mem_percent = report.get("memory", {}).get("used_percent", 0)
     disk = report.get("disk", {})
     disk_percent = disk.get("used_percent", 0)
@@ -67,10 +105,13 @@ def build_flags(report):
             {"process": c.get("process"), "pid": c.get("pid"), "remote": c.get("remote")}
             for c in external_conns
         ],
+        "anomalous_processes": anomalous,
+        "anomaly_detection": anomaly_note,
         "nothing_flagged": (
             mem_percent < MEMORY_THRESHOLD
             and disk_percent < DISK_THRESHOLD
             and not high_cpu
             and not external_conns
+            and not anomalous
         ),
     }
