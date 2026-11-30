@@ -23,7 +23,7 @@ def chat_completion(model: str, messages: list, timeout: int = 120,
     """Trimite un istoric de conversație (listă de {role, content}) către Ollama
     și returnează răspunsul modelului. Folosit de modul conversațional (chat.py).
 
-    Cu tools + run_tool: dacă modelul cere un tool, îl executăm cu run_tool(name)
+    Cu tools + run_tool: dacă modelul cere un tool, îl executăm cu run_tool(name, arguments)
     (returnează textul rezultatului), trimitem rezultatul cu role "tool" și repetăm, maxim max_tool_calls apeluri.
     Mesajele de tool sunt adăugate direct în messages. Ridică ToolsNotSupported
     dacă modelul nu acceptă tools."""
@@ -46,8 +46,14 @@ def chat_completion(model: str, messages: list, timeout: int = 120,
             messages.append(message)
             for call in tool_calls:
                 name = call.get("function", {}).get("name", "")
+                arguments = call.get("function", {}).get("arguments") or {}
+                if isinstance(arguments, str):
+                    try:
+                        arguments = json.loads(arguments)
+                    except json.JSONDecodeError:
+                        arguments = {}
                 if tool_calls_done < max_tool_calls:
-                    content = run_tool(name)
+                    content = run_tool(name, arguments if isinstance(arguments, dict) else {})
                     tool_calls_done += 1
                 else:
                     content = f"Error: tool call limit reached ({max_tool_calls} per message)."

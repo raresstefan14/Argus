@@ -29,7 +29,7 @@ LLM (Ollama). No data ever leaves your computer.
 - **Tool calling** — in chat mode and the desktop app, the model decides on its
   own when to look at your system, by calling read-only tools (system report,
   startup programs, outdated software, large files, Wi-Fi security,
-  Defender/Firewall status). Delete, move and install are never tools: they
+  Defender/Firewall status, metrics history). Delete, move and install are never tools: they
   stay commands you type, with `/confirm`. Models without tool support fall
   back automatically to keyword detection
 - **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
@@ -41,6 +41,11 @@ LLM (Ollama). No data ever leaves your computer.
 - **Background monitoring** (`background_monitor.py`) — runs silently and sends
   a Windows toast notification only when something is actually worth noticing,
   avoiding repeat alerts for the same issue
+- **Metrics history** (`history.py`) — every background monitor run saves a
+  snapshot (CPU, RAM, disk, top 5 processes by CPU, suspicious connection
+  count) to a local SQLite file, `history.db`; data older than 30 days is
+  deleted automatically. Ask things like *"why was my PC slow last night?"* in
+  chat, or read it from the desktop app's API at `/api/history?hours=24`
 - **PDF export** (`/export` or `/pdf`) — save the current diagnostic (system
   overview, flagged issues, and the copilot's explanation) as a shareable PDF
 - **Desktop app** (`desktop_app.py`) — opens Argus in a native window
@@ -108,6 +113,9 @@ python main.py --persona student --model llama3.2
 
 python background_monitor.py
 
+It also records the metrics history (one snapshot every 15 minutes), so keep it
+running if you want to ask about past slowdowns.
+
 
 **Desktop app:**
 
@@ -125,6 +133,7 @@ copilot_core.py # shared system prompt, read-only tools, tool-calling/keyword fa
 main.py # one-shot report entry point
 security_audit.py # Windows-native security/maintenance checks
 background_monitor.py # silent background watchdog + notifications
+history.py # local SQLite metrics history (30 days) + period summaries
 export_pdf.py # PDF report generation
 app_api.py # local Flask API used by the desktop app
 desktop_app.py # native desktop window (pywebview)

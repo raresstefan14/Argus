@@ -15,6 +15,7 @@ import hashlib
 
 from collector import build_report
 from analyzer import build_flags
+from history import save_snapshot
 
 try:
     from plyer import notification
@@ -99,6 +100,11 @@ def run_once() -> dict:
     """A single check — also useful for manual testing."""
     report = build_report()
     flags = build_flags(report)
+    try:
+        save_snapshot(report, flags)
+    except Exception as e:
+        # istoricul nu trebuie să oprească monitorul (ex: history.db blocat)
+        print(f"Could not save history snapshot: {e}")
     sig = _flags_signature(flags)
     last_sig = _load_last_signature()
 

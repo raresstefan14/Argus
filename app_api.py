@@ -6,6 +6,7 @@ This does NOT duplicate logic — it reuses the existing modules directly.
 
 import os
 import secrets
+from datetime import datetime, timedelta
 import threading
 from flask import Flask, request, jsonify, abort
 
@@ -13,6 +14,7 @@ from collector import build_report
 from analyzer import build_flags
 from ollama_client import chat_completion
 from memory import add_note
+from history import get_range, summary_for_period, RETENTION_DAYS
 from copilot_core import build_system_prompt, answer_message
 from file_actions import (
     ActionNotAllowed, preview_delete, execute_delete,
@@ -159,6 +161,17 @@ def status():
     else:
         mood = "ok"
     return jsonify({"mood": mood, "flags": flags})
+
+
+@app.route("/api/history", methods=["GET"])
+def history():
+    """Snapshot-urile din ultimele N ore (implicit 24) plus rezumatul lor."""
+    hours = request.args.get("hours", "24")
+    if not hours.isdigit() or not 1 <= int(hours) <= RETENTION_DAYS * 24:
+        return jsonify({"error": f"hours must be a whole number between 1 and {RETENTION_DAYS * 24}"}), 400
+    end = datetime.now()
+    start = end - timedelta(hours=int(hours))
+    return jsonify({"snapshots": get_range(start, end), "summary": summary_for_period(start, end)})
 
 
 @app.route("/api/remember", methods=["POST"])

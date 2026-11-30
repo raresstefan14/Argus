@@ -8,9 +8,11 @@ user-typed commands with /confirm (see file_actions.py).
 """
 
 import json
+from datetime import datetime
 
 from collector import build_report
 from analyzer import build_flags
+from history import summary_for_period
 from memory import load_memory, format_memory_for_prompt
 from ollama_client import chat_completion, ToolsNotSupported
 from security_audit import (
@@ -70,44 +72,65 @@ def get_system_report() -> dict:
     return build_flags(build_report())
 
 
-# nume tool -> (functie fara argumente, descriere pentru model)
+# nume tool -> (functie, descriere pentru model, parametri acceptati {nume: descriere})
 READ_ONLY_TOOLS = {
     "get_system_report": (get_system_report,
         "Live CPU, RAM, disk, running processes, network connections and hardware_specs, "
         "already checked by a rule-based analyzer. Use for any question about this computer's "
-        "state, performance, specs or suspicious activity."),
+        "CURRENT state, performance, specs or suspicious activity.", {}),
     "check_startup_programs": (check_startup_programs,
-        "List programs that start automatically with Windows."),
+        "List programs that start automatically with Windows.", {}),
     "check_outdated_software": (check_outdated_software,
-        "List installed applications that have updates available (via winget). Slow: up to 30s."),
+        "List installed applications that have updates available (via winget). Slow: up to 30s.", {}),
     "find_large_files": (find_large_files,
-        "Find the largest files (100 MB or more) in Downloads and Desktop, to free disk space."),
+        "Find the largest files (100 MB or more) in Downloads and Desktop, to free disk space.", {}),
     "check_wifi_security": (check_wifi_security,
-        "Check the authentication type of the currently connected Wi-Fi network."),
+        "Check the authentication type of the currently connected Wi-Fi network.", {}),
     "check_defender_firewall": (check_defender_firewall,
         "Check whether Windows Defender antivirus/real-time protection and Windows Firewall "
-        "(Domain, Private, Public profiles) are turned on."),
+        "(Domain, Private, Public profiles) are turned on.", {}),
+    "summary_for_period": (summary_for_period,
+        "PAST metrics recorded every 15 minutes (last 30 days): average and peak CPU, RAM, disk, "
+        "suspicious connection count, and the processes most often in the top 5 by CPU. Use for "
+        "questions about the past, e.g. 'why was my PC slow last night?'. Current local time: {now}.",
+        {"start": "Period start, local time, format YYYY-MM-DD HH:MM",
+         "end": "Period end, local time, format YYYY-MM-DD HH:MM"}),
 }
 
-TOOLS = [
-    {"type": "function", "function": {
-        "name": name, "description": description,
-        "parameters": {"type": "object", "properties": {}},
-    }}
-    for name, (_func, description) in READ_ONLY_TOOLS.items()
-]
+
+def build_tools() -> list:
+    """Definitiile de tools pentru Ollama; construite la fiecare mesaj ca modelul sa stie ora curenta."""
+    now = datetime.now().strftime("%Y-%m-%d %H:%M (%A)")
+    return [
+        {"type": "function", "function": {
+            "name": name,
+            "description": description.replace("{now}", now),
+            "parameters": {
+                "type": "object",
+                "properties": {p: {"type": "string", "description": d} for p, d in params.items()},
+                "required": list(params),
+            },
+        }}
+        for name, (_func, description, params) in READ_ONLY_TOOLS.items()
+    ]
 
 # modele la care Ollama a refuzat tools; nota de fallback se afiseaza o singura data per model
 _models_without_tools = set()
 
 
-def run_tool(name: str) -> str:
-    """Executa un tool read-only si returneaza rezultatul ca bloc [SYSTEM DATA]."""
+def run_tool(name: str, arguments: dict = None) -> str:
+    """Executa un tool read-only si returneaza rezultatul ca bloc [SYSTEM DATA].
+    Doar parametrii declarati ajung la functie; restul argumentelor de la model sunt ignorate."""
     entry = READ_ONLY_TOOLS.get(name)
     if entry is None:
         return f"Error: unknown tool '{name}'."
+    func, _description, params = entry
+    arguments = arguments or {}
+    missing = [p for p in params if not arguments.get(p)]
+    if missing:
+        return f"Error: {name} needs: {', '.join(missing)}."
     try:
-        return format_system_data(entry[0]())
+        return format_system_data(func(**{p: arguments[p] for p in params}))
     except Exception as e:
         return f"Error running {name}: {e}"
 
@@ -120,7 +143,7 @@ def answer_message(model: str, history: list, user_message: str) -> tuple:
         history.append({"role": "user", "content": user_message})
         first_new = len(history)
         try:
-            reply = chat_completion(model, history, tools=TOOLS, run_tool=run_tool)
+            reply = chat_completion(model, history, tools=build_tools(), run_tool=run_tool)
         except ToolsNotSupported:
             history.pop()
             _models_without_tools.add(model)
