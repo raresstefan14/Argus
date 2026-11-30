@@ -13,6 +13,7 @@ from datetime import datetime
 from collector import build_report
 from analyzer import build_flags
 from history import summary_for_period
+from hardware_health import check_disk_health, check_battery_health, check_temperatures
 from memory import load_memory, format_memory_for_prompt
 from ollama_client import chat_completion, ToolsNotSupported
 from security_audit import (
@@ -89,6 +90,13 @@ READ_ONLY_TOOLS = {
     "check_defender_firewall": (check_defender_firewall,
         "Check whether Windows Defender antivirus/real-time protection and Windows Firewall "
         "(Domain, Private, Public profiles) are turned on.", {}),
+    "check_disk_health": (check_disk_health,
+        "Health status of each physical disk (SMART), plus wear %, temperature and read errors "
+        "when available (those need administrator rights).", {}),
+    "check_battery_health": (check_battery_health,
+        "Laptop battery health: design capacity vs. current full-charge capacity and wear %.", {}),
+    "check_temperatures": (check_temperatures,
+        "CPU/hardware temperatures, if the system exposes them (usually unavailable on Windows).", {}),
     "summary_for_period": (summary_for_period,
         "PAST metrics recorded every 15 minutes (last 30 days): average and peak CPU, RAM, disk, "
         "suspicious connection count, and the processes most often in the top 5 by CPU. Use for "
