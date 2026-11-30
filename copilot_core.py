@@ -18,7 +18,7 @@ from memory import load_memory, format_memory_for_prompt
 from ollama_client import chat_completion, ToolsNotSupported
 from security_audit import (
     check_startup_programs, check_outdated_software, find_large_files, check_wifi_security,
-    check_defender_firewall,
+    check_defender_firewall, check_recent_critical_events,
 )
 
 BASE_SYSTEM_PROMPT_CORE = (
@@ -90,6 +90,11 @@ READ_ONLY_TOOLS = {
     "check_defender_firewall": (check_defender_firewall,
         "Check whether Windows Defender antivirus/real-time protection and Windows Firewall "
         "(Domain, Private, Public profiles) are turned on.", {}),
+    "check_recent_critical_events": (check_recent_critical_events,
+        "Critical and Error events from the Windows System and Application logs in the last 7 days, "
+        "grouped by source and ID, with blue screens, unexpected shutdowns, app crashes and disk "
+        "errors marked and explained in plain words. Use for crashes, restarts, freezes or "
+        "'is something wrong with my PC'. Explain each finding simply, for a non-technical user.", {}),
     "check_disk_health": (check_disk_health,
         "Health status of each physical disk (SMART), plus wear %, temperature and read errors "
         "when available (those need administrator rights).", {}),

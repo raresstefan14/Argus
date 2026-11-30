@@ -29,7 +29,8 @@ LLM (Ollama). No data ever leaves your computer.
 - **Tool calling** — in chat mode and the desktop app, the model decides on its
   own when to look at your system, by calling read-only tools (system report,
   startup programs, outdated software, large files, Wi-Fi security,
-  Defender/Firewall status, disk/battery/temperature health, metrics history). Delete, move and install are never tools: they
+  Defender/Firewall status, recent crashes and critical events, disk/battery/temperature
+  health, metrics history). Delete, move and install are never tools: they
   stay commands you type, with `/confirm`. Models without tool support fall
   back automatically to keyword detection
 - **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
@@ -37,7 +38,14 @@ LLM (Ollama). No data ever leaves your computer.
   nontechnical`)
 - **Security & maintenance audits** (`security_audit.py`) — outdated software
   (via winget), Wi-Fi security, camera/microphone app permissions, startup
-  programs, Windows Defender/Firewall status, and large files eating disk space
+  programs, Windows Defender/Firewall status, and large files eating disk space.
+  Startup programs show the executable path, digital signature and publisher,
+  orphaned entries (executable no longer on disk), entries in Temp/AppData, and
+  an estimated boot impact (from Windows boot-performance events when present,
+  otherwise from executable size). Recent critical events (last 7 days, System
+  and Application logs) are grouped by source, with blue screens, unexpected
+  shutdowns, app crashes and disk errors marked and explained in plain words.
+  These checks only report: nothing is disabled or changed
 - **Hardware health** (`hardware_health.py`, `/health` in chat) — disk health
   (SMART status; wear, temperature and read errors when run as administrator),
   laptop battery wear (design vs. current full-charge capacity, via `powercfg`),
