@@ -4,19 +4,16 @@ Supports language selection: on startup you choose the language, or 'auto' to fo
 """
 
 import sys
-import json
 import requests as _requests  # only for startup health check
 
-from collector import build_report
-from analyzer import build_flags
 from export_pdf import generate_pdf_report
 from file_actions import (
     ActionNotAllowed, preview_delete, execute_delete,
     preview_move, execute_move, preview_install, execute_install,
     get_recent_actions,
 )
-from memory import load_memory, add_note, remove_note, format_memory_for_prompt
-from ollama_client import chat_completion
+from memory import load_memory, add_note, remove_note
+from copilot_core import build_system_prompt, answer_message
 
 OLLAMA_BASE_URL = "http://localhost:11434"
 
@@ -45,54 +42,12 @@ def check_ollama_running() -> bool:
     except Exception:
         return False
 
-BASE_SYSTEM_PROMPT_CORE = (
-    "You are a local computer diagnostic copilot who speaks naturally with the user, "
-    "like a knowledgeable colleague, not like an automated report.\n\n"
-    "You do not have a fixed user profile — infer from the conversation who the person is "
-    "(for example: student, programmer, cybersecurity specialist, or someone without technical experience) "
-    "and AUTOMATICALLY adapt the technical level of your explanations as you learn more, "
-    "without asking for that explicitly unless needed. If the information really matters for how "
-    "you should answer and you do not yet know it, you may briefly ask who the user is.\n\n"
-    "When you receive a block labeled '[SYSTEM DATA]', discuss ONLY what appears there — do not "
-    "invent processes, connections, or risks that are not in the data. Name exactly the processes, "
-    "PIDs, or IP addresses in the data, never generic (\"some processes\"). If the data shows nothing "
-    "unusual, say that clearly; do not invent concerns."
-)
-
-TRIGGER_KEYWORDS = [
-    "cpu", "ram", "memory", "process", "processes",
-    "network", "connection", "check", "scan",
-    "diagnostic", "system", "computer", "pc",
-    "slow", "virus", "trojan", "malware",
-]
-
-
-def needs_system_data(user_message: str) -> bool:
-    msg = user_message.lower()
-    return any(kw in msg for kw in TRIGGER_KEYWORDS)
-
-
-def format_system_data(flags: dict) -> str:
-    return "[SYSTEM DATA]\n" + json.dumps(flags, indent=2, ensure_ascii=False, default=str)
-
-
 def get_arg_value(flag, default=None):
     if flag in sys.argv:
         idx = sys.argv.index(flag)
         if idx + 1 < len(sys.argv):
             return sys.argv[idx + 1]
     return default
-
-
-def build_system_prompt(language: str) -> str:
-    if language.lower() == "auto":
-        lang_instruction = "\n\nSpeak in the language the user writes in, adapting if they switch languages."
-    else:
-        lang_instruction = (
-            f"\n\nALWAYS respond in language: {language}, regardless of the user's input language, "
-            f"unless they explicitly ask to change it."
-        )
-    return BASE_SYSTEM_PROMPT_CORE + lang_instruction
 
 
 def main():
@@ -115,8 +70,7 @@ def main():
     print("   (/export or /pdf to save the current diagnostic as a PDF report)")
     print("   (/delete <path>, /move <src> | <dst>, /install <package> then /confirm or /cancel; /log to see history)\n")
 
-    memory_notes = load_memory()
-    system_content = build_system_prompt(language) + format_memory_for_prompt(memory_notes)
+    system_content = build_system_prompt(language)
     history = [{"role": "system", "content": system_content}]
     pending_action = {"type": None, "data": None}
 
@@ -136,7 +90,7 @@ def main():
         if user_input.lower().startswith("/remember "):
             note_text = user_input[10:].strip()
             add_note(note_text)
-            system_content = build_system_prompt(language) + format_memory_for_prompt(load_memory())
+            system_content = build_system_prompt(language)
             history[0] = {"role": "system", "content": system_content}
             print(f"  (remembered: {note_text})\n")
             continue
@@ -156,7 +110,7 @@ def main():
             try:
                 idx = int(user_input[8:].strip())
                 remove_note(idx)
-                system_content = build_system_prompt(language) + format_memory_for_prompt(load_memory())
+                system_content = build_system_prompt(language)
                 history[0] = {"role": "system", "content": system_content}
                 print(f"  (forgot note [{idx}])\n")
             except ValueError:
@@ -197,8 +151,8 @@ def main():
                 preview = preview_install(package_name)
                 pending_action["type"] = "install"
                 pending_action["data"] = package_name
-                print(f"  Found package: {package_name}")
-                print(preview["info"][:400])
+                print(f"  Package: {preview['name'] or 'unknown'} ({package_name})")
+                print(f"  Version: {preview['version'] or 'unknown'}")
                 print("  Type /confirm to install, or /cancel to abort.\n")
             except ActionNotAllowed as e:
                 print(f"  Blocked: {e}\n")
@@ -240,23 +194,15 @@ def main():
 
         if user_input.lower().startswith("/lang "):
             language = user_input[6:].strip()
-            system_content = build_system_prompt(language) + format_memory_for_prompt(load_memory())
+            system_content = build_system_prompt(language)
             history[0] = {"role": "system", "content": system_content}
             print(f"  (language changed to: {language})\n")
             continue
 
-        if needs_system_data(user_input):
-            print("  (checking system...)")
-            report = build_report()
-            flags = build_flags(report)
-            history.append({"role": "system", "content": format_system_data(flags)})
-
-        history.append({"role": "user", "content": user_input})
-
-        reply = chat_completion(model, history)
+        reply, _checked_system, note = answer_message(model, history, user_input)
+        if note:
+            print(f"  ({note})")
         print(f"Copilot: {reply}\n")
-
-        history.append({"role": "assistant", "content": reply})
 
 
 if __name__ == "__main__":

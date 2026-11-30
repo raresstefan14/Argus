@@ -1,1 +1,12 @@
-Schedule.I.v0.4.6f13-OFME.rar
+__pycache__/
+*.pyc
+monitor_state.json
+actions_log.json
+memory.json
+copilot_report_*.pdf
+dist/
+build/
+*.spec
+.venv/
+venv/
+history.db*

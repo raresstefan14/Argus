@@ -35,13 +35,30 @@ def build_flags(report):
     high_cpu = flag_high_cpu_processes(report)
     external_conns = flag_external_connections(report)
     mem_percent = report.get("memory", {}).get("used_percent", 0)
-    disk_percent = report.get("disk", {}).get("used_percent", 0)
+    disk = report.get("disk", {})
+    disk_percent = disk.get("used_percent", 0)
+    system = report.get("system", {})
+    memory = report.get("memory", {})
 
     return {
         "memory_warning": mem_percent >= MEMORY_THRESHOLD,
         "memory_used_percent": mem_percent,
         "disk_warning": disk_percent >= DISK_THRESHOLD,
         "disk_used_percent": disk_percent,
+        "disk_free_gb": disk.get("free_gb"),
+        "disk_total_gb": disk.get("total_gb"),
+        "hardware_specs": {
+            "operating_system": system.get("os"),
+            "os_version": system.get("os_version"),
+            "architecture": system.get("architecture"),
+            "processor_model": system.get("processor_model"),
+            "logical_cpu_cores": system.get("cpu_cores_logical"),
+            "physical_cpu_cores": system.get("cpu_cores_physical"),
+            "graphics_adapters": system.get("graphics_adapters", []),
+            "installed_memory_gb": memory.get("total_gb"),
+            "system_drive_total_gb": disk.get("total_gb"),
+            "system_drive_free_gb": disk.get("free_gb"),
+        },
         "high_cpu_processes": [
             {"name": p.get("name"), "pid": p.get("pid"), "cpu_percent": p.get("cpu_percent")}
             for p in high_cpu

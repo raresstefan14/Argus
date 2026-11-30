@@ -1,10 +1,11 @@
 """
 security_audit.py — Verificări suplimentare de securitate/mentenanță,
-folosind doar unelte native Windows (winget, registry, netsh).
+folosind doar unelte native Windows (winget, registry, netsh, PowerShell).
 Fiecare funcție e independentă și poate fi apelată separat (unele
 durează câteva secunde, deci nu le rulăm automat la fiecare mesaj).
 """
 
+import json
 import os
 import platform
 import subprocess
@@ -161,3 +162,55 @@ def find_large_files(base_dirs=None, top_n=10, min_size_mb=100):
 
     large_files.sort(key=lambda x: x["size_mb"], reverse=True)
     return {"supported": True, "large_files": large_files[:top_n]}
+
+
+def _run_powershell_json(command: str, timeout: int = 20):
+    """Rulează o comandă PowerShell read-only și returnează output-ul ei JSON parsat."""
+    result = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, text=True, timeout=timeout,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        raise RuntimeError(result.stderr.strip() or "no output")
+    return json.loads(result.stdout)
+
+
+@_windows_only
+def check_defender_firewall() -> dict:
+    """Verifică dacă Windows Defender (antivirus, protecție în timp real) și
+    Windows Firewall (fiecare profil: Domain, Private, Public) sunt pornite."""
+    defender = {}
+    try:
+        status = _run_powershell_json(
+            "Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, "
+            "RealTimeProtectionEnabled, AntivirusSignatureAge | ConvertTo-Json"
+        )
+        defender = {
+            "service_enabled": status.get("AMServiceEnabled"),
+            "antivirus_enabled": status.get("AntivirusEnabled"),
+            "real_time_protection": status.get("RealTimeProtectionEnabled"),
+            "signature_age_days": status.get("AntivirusSignatureAge"),
+        }
+    except Exception as e:
+        # ex: alt antivirus a dezactivat Defender, sau cmdlet-ul lipsește
+        defender = {"available": False, "reason": str(e)[:200]}
+
+    firewall = {}
+    try:
+        # @(...) ca să primim mereu o listă, chiar și cu un singur profil
+        profiles = _run_powershell_json(
+            "ConvertTo-Json -InputObject @(Get-NetFirewallProfile | Select-Object Name, Enabled)"
+        )
+        # Enabled e GpoBoolean: 1 = pornit, 0 = oprit, 2 = neconfigurat
+        firewall = {p["Name"]: p["Enabled"] in (1, True) for p in profiles}
+    except Exception as e:
+        firewall = {"available": False, "reason": str(e)[:200]}
+
+    issues = []
+    if defender.get("real_time_protection") is False or defender.get("antivirus_enabled") is False:
+        issues.append("Windows Defender protection is turned off")
+    off_profiles = [] if "available" in firewall else [name for name, enabled in firewall.items() if not enabled]
+    if off_profiles:
+        issues.append("Firewall is off for: " + ", ".join(off_profiles))
+
+    return {"supported": True, "defender": defender, "firewall": firewall, "issues": issues}
