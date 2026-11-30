@@ -29,7 +29,7 @@ LLM (Ollama). No data ever leaves your computer.
 - **Tool calling** — in chat mode and the desktop app, the model decides on its
   own when to look at your system, by calling read-only tools (system report,
   startup programs, outdated software, large files, Wi-Fi security,
-  Defender/Firewall status, metrics history). Delete, move and install are never tools: they
+  Defender/Firewall status, disk/battery/temperature health, metrics history). Delete, move and install are never tools: they
   stay commands you type, with `/confirm`. Models without tool support fall
   back automatically to keyword detection
 - **One-shot report mode** (`main.py`) — a quick, non-conversational diagnostic
@@ -38,6 +38,10 @@ LLM (Ollama). No data ever leaves your computer.
 - **Security & maintenance audits** (`security_audit.py`) — outdated software
   (via winget), Wi-Fi security, camera/microphone app permissions, startup
   programs, Windows Defender/Firewall status, and large files eating disk space
+- **Hardware health** (`hardware_health.py`, `/health` in chat) — disk health
+  (SMART status; wear, temperature and read errors when run as administrator),
+  laptop battery wear (design vs. current full-charge capacity, via `powercfg`),
+  and temperatures where the system exposes them (usually not on Windows)
 - **Background monitoring** (`background_monitor.py`) — runs silently and sends
   a Windows toast notification only when something is actually worth noticing,
   avoiding repeat alerts for the same issue
@@ -102,6 +106,7 @@ normally. Some useful commands:
 | `/export` or `/pdf` | save current diagnostic as a PDF |
 | `/delete <path>` / `/move <src> \| <dst>` / `/install <package>` | guarded file/app actions (requires `/confirm`) |
 | `/log` | show recent file/app actions |
+| `/health` | check disks, battery and temperatures |
 | `exit` | quit |
 
 **One-shot report mode:**
@@ -132,6 +137,7 @@ chat.py # main conversational entry point
 copilot_core.py # shared system prompt, read-only tools, tool-calling/keyword fallback
 main.py # one-shot report entry point
 security_audit.py # Windows-native security/maintenance checks
+hardware_health.py # read-only disk, battery and temperature checks
 background_monitor.py # silent background watchdog + notifications
 history.py # local SQLite metrics history (30 days) + period summaries
 export_pdf.py # PDF report generation

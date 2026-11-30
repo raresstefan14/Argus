@@ -14,6 +14,7 @@ from file_actions import (
 )
 from memory import load_memory, add_note, remove_note
 from copilot_core import build_system_prompt, answer_message
+from hardware_health import check_disk_health, check_battery_health, check_temperatures
 
 OLLAMA_BASE_URL = "http://localhost:11434"
 
@@ -50,6 +51,38 @@ def get_arg_value(flag, default=None):
     return default
 
 
+def print_health_report(disks: dict, battery: dict, temps: dict) -> None:
+    """Afișează rezultatul din hardware_health.py ca text simplu, fără model."""
+    print("  Disks:")
+    if not disks.get("supported"):
+        print(f"    unavailable ({disks.get('reason')})")
+    for d in disks.get("disks", []):
+        extras = [f"{label} {d[key]}{unit}" for key, label, unit in (
+            ("wear_percent", "wear", "%"), ("temperature_c", "temp", "°C"), ("read_errors_total", "read errors", ""))
+            if d.get(key) is not None]
+        print(f"    {d['name']} ({d['media_type']}, {d['size_gb']} GB): {d['health_status']}"
+              + (" — " + ", ".join(extras) if extras else ""))
+    if disks.get("note"):
+        print(f"    note: {disks['note']}")
+
+    print("  Battery:")
+    if not battery.get("supported"):
+        print(f"    unavailable ({battery.get('reason')})")
+    elif not battery.get("has_battery"):
+        print("    no battery found")
+    for b in battery.get("batteries", []):
+        print(f"    {b['name']}: {b['full_charge_capacity_mwh']} of {b['design_capacity_mwh']} mWh design"
+              f" — wear {b['wear_percent']}%")
+
+    print("  Temperatures:")
+    if not temps.get("supported"):
+        print(f"    {temps.get('reason')}")
+    for name, entries in temps.get("sensors", {}).items():
+        for s in entries:
+            print(f"    {s['label']}: {s['current_c']}°C")
+    print()
+
+
 def main():
     model = get_arg_value("--model", "llama3.2")
     if not check_ollama_running():
@@ -68,6 +101,7 @@ def main():
     print("   (you can change language anytime by typing: /lang english)")
     print("   (/remember <text> to teach it a preference, /memory to list them, /forget <n> to remove one)")
     print("   (/export or /pdf to save the current diagnostic as a PDF report)")
+    print("   (/health to check disks, battery and temperatures)")
     print("   (/delete <path>, /move <src> | <dst>, /install <package> then /confirm or /cancel; /log to see history)\n")
 
     system_content = build_system_prompt(language)
@@ -180,6 +214,11 @@ def main():
         if user_input.lower() == "/cancel":
             pending_action["type"] = None
             print("  Cancelled.\n")
+            continue
+
+        if user_input.lower() == "/health":
+            print("  (checking hardware health...)")
+            print_health_report(check_disk_health(), check_battery_health(), check_temperatures())
             continue
 
         if user_input.lower() in ("/actionlog", "/log"):
