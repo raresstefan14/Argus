@@ -32,7 +32,8 @@ def flag_external_connections(report):
     external = []
     for c in report.get("network_connections", []):
         remote = c.get("remote") or ""
-        if not remote.startswith("127.0.0.1") and not remote.startswith("::1"):
+        # fără adresă = intrarea {"error": ...} pusă de collector când nu are drepturi de admin
+        if remote and not remote.startswith("127.0.0.1") and not remote.startswith("::1"):
             external.append(c)
     return external
 
@@ -115,3 +116,14 @@ def build_flags(report):
             and not anomalous
         ),
     }
+
+
+def mood_from_flags(flags):
+    """Starea mascotei (în app și în tray): "ok", "warning" sau "alert"."""
+    if flags.get("nothing_flagged"):
+        return "ok"
+    if flags.get("high_cpu_processes") or flags.get("memory_warning") or flags.get("disk_warning"):
+        return "alert"
+    if flags.get("external_connections"):
+        return "warning"
+    return "ok"

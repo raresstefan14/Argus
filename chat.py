@@ -13,7 +13,8 @@ from file_actions import (
     get_recent_actions,
 )
 from memory import load_memory, add_note, remove_note
-from copilot_core import build_system_prompt, answer_message
+from settings import load_settings
+from copilot_core import build_system_prompt, answer_message_stream, tool_status
 from hardware_health import check_disk_health, check_battery_health, check_temperatures
 
 OLLAMA_BASE_URL = "http://localhost:11434"
@@ -84,7 +85,8 @@ def print_health_report(disks: dict, battery: dict, temps: dict) -> None:
 
 
 def main():
-    model = get_arg_value("--model", "llama3.2")
+    settings = load_settings()
+    model = get_arg_value("--model", settings["model"])
     if not check_ollama_running():
         print(UI_OLLAMA_NOT_RUNNING.get("en"))
         input("\nPress Enter to exit...")
@@ -94,8 +96,8 @@ def main():
     if not language:
         language = input(
             "Which language should the copilot respond in? (e.g.: romanian, english, german, "
-            "french, or 'auto' to follow your language) [auto]: "
-        ).strip() or "en"
+            f"french, or 'auto' to follow your language) [{settings['language']}]: "
+        ).strip() or settings["language"]
 
     print(f"\n💬 Local Copilot — language: {language}. Type anything. 'exit' to close.")
     print("   (you can change language anytime by typing: /lang english)")
@@ -238,10 +240,18 @@ def main():
             print(f"  (language changed to: {language})\n")
             continue
 
-        reply, _checked_system, note = answer_message(model, history, user_input)
-        if note:
-            print(f"  ({note})")
-        print(f"Copilot: {reply}\n")
+        started = False  # "Copilot: " apare la prima bucata de text, dupa liniile de status
+        for kind, value in answer_message_stream(model, history, user_input):
+            if kind == "text":
+                if not started:
+                    print("Copilot: ", end="")
+                    started = True
+                print(value, end="", flush=True)
+            elif kind == "tool":
+                print(f"  ({tool_status(value)})", flush=True)
+            elif kind == "note":
+                print(f"  ({value})", flush=True)
+        print("\n")
 
 
 if __name__ == "__main__":

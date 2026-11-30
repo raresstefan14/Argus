@@ -7,6 +7,8 @@ import argparse
 import json
 import sys
 
+from settings import load_settings
+
 from collector import build_report
 from analyzer import build_flags
 from personas import get_system_prompt, PERSONAS, DEFAULT_PERSONA
@@ -23,7 +25,7 @@ def main():
         default=DEFAULT_PERSONA,
         help="Who are you: cybersecurity, programmer, student, or nontechnical",
     )
-    parser.add_argument("--model", default="llama3.2")
+    parser.add_argument("--model", default=load_settings()["model"])
     parser.add_argument(
         "--lang",
         default="english",

@@ -1,0 +1,2 @@
+# Doar pentru dezvoltare (teste): pip install -r requirements-dev.txt
+pytest==9.2.0
